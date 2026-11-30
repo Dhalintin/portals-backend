@@ -6,7 +6,8 @@ const envSchema = z.object({
     .enum(["development", "test", "production"])
     .default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
-  APP_NAME: z.string().default("SchoolOS"),
+  APP_NAME: z.string().default("PortaHive"),
+  PORTAL_ROOT_DOMAIN: z.string().default("portalhive.com"),
   DATABASE_URL: z.string().min(1),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(20).default(5),
   JWT_ACCESS_SECRET: z.string().min(32),

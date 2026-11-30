@@ -233,7 +233,7 @@ export class AuthService {
       const current = await tx.user.findUnique({ where: { id: user.id } });
       if (!current?.isActive || current.authVersion !== user.authVersion) return false;
       await tx.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
-      await enqueueAuthEmail(tx, user.email, "Reset your SchoolOS password",
+      await enqueueAuthEmail(tx, user.email, "Reset your PortaHive password",
         `Reset your password within one hour: ${authLink("/reset-password", token)}\nIf you did not request this, ignore this email.`, expiresAt);
       return true;
     });

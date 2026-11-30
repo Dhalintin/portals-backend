@@ -1,3 +1,4 @@
+import {portalRootDomain,validSchoolSlug} from "./portalDomain";
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
 import nodemailer from "nodemailer";
 import { sendEmail } from "../utils/mailing";
@@ -32,7 +33,7 @@ export function decryptAuthEmail(value: string) {
   cipher.setAuthTag(tag!);
   return Buffer.concat([cipher.update(body!), cipher.final()]).toString("utf8");
 }
-export function authLink(path: string, token: string) {
+export function authLink(path: string, token: string, schoolSlug?:string) {
   if (!env.WEB_URL)
     throw new AppError(
       503,
@@ -46,6 +47,11 @@ export function authLink(path: string, token: string) {
       "EMAIL_NOT_CONFIGURED",
       "Use HTTPS for account links"
     );
+  if(schoolSlug&&validSchoolSlug(schoolSlug)){
+    const root=portalRootDomain();
+    if(base.hostname===root||base.hostname==='www.'+root)base.hostname=schoolSlug+'.'+root;
+    else if(base.hostname==='localhost')base.hostname=schoolSlug+'.localhost';
+  }
   const link = new URL(path, base);
   link.hash = new URLSearchParams({ token }).toString();
   return link.toString();

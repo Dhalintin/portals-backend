@@ -25,6 +25,7 @@ const schoolSelect = {
     onBoarded: true,
     createdAt: true,
     updatedAt: true,
+    site: true,
 };
 class SchoolsService {
     async getOnboarding(organizationId) {

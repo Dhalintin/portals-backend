@@ -5,7 +5,7 @@ import { AppError } from "../lib/errors";
 import { permissionsForMembership, membershipRoles, primaryRole } from "../auth/rbac";
 import { prisma } from "../lib/prisma";
 
-async function resolveContext(token: string): Promise<AuthContext> {
+async function resolveContext(token: string, expectedSchoolSlug?:string): Promise<AuthContext> {
   const claims = verifyAccessToken(token);
 
   const user = await prisma.user.findUnique({
@@ -44,6 +44,7 @@ async function resolveContext(token: string): Promise<AuthContext> {
     );
 
   if (!claims.schoolId) {
+    if(expectedSchoolSlug)throw new AppError(403,"WRONG_SCHOOL","Use the platform address for this account");
     if (
       user.globalRole !== "SUPER_ADMIN" &&
       user.globalRole !== "PLATFORM_ADMIN"
@@ -71,7 +72,7 @@ async function resolveContext(token: string): Promise<AuthContext> {
       isActive: true,
       organization: { isActive: true },
     },
-    select: { role: true, roles: true },
+    select: { role: true, roles: true, organization:{select:{slug:true}} },
   });
 
   if (!membership)
@@ -80,6 +81,7 @@ async function resolveContext(token: string): Promise<AuthContext> {
       "UNAUTHORIZED",
       "School access is no longer available"
     );
+  if(expectedSchoolSlug&&membership.organization.slug!==expectedSchoolSlug)throw new AppError(403,"WRONG_SCHOOL","This account session belongs to a different school. Sign in on this school’s website.");
   if(membership.role==='STUDENT'&&!await prisma.student.findFirst({where:{userId:user.id,organizationId:claims.schoolId,isActive:true,portalEnabled:true},select:{id:true}}))throw new AppError(401,'UNAUTHORIZED','Student access is no longer active');
   return {
     userId: user.id,
@@ -108,7 +110,7 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   }
 
   try {
-    req.auth = await resolveContext(header.slice(7));
+    req.auth = await resolveContext(header.slice(7),req.get("X-Portal-School"));
     next();
   } catch (err) {
     next(err);
@@ -120,7 +122,7 @@ export const authenticateOptional: RequestHandler = async (req, _res, next) => {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) return next();
   try {
-    req.auth = await resolveContext(header.slice(7));
+    req.auth = await resolveContext(header.slice(7),req.get("X-Portal-School"));
   } catch (error) {
     return next(error);
   }

@@ -1,3 +1,4 @@
+import {validSchoolSlug} from "../../lib/portalDomain";
 import { z } from "zod";
 
 const hexColor = z
@@ -80,7 +81,7 @@ export const updateSchoolProfileSchema = z.object({
 export const updateSchoolBrandingSchema = z.object({
   logoUrl: z
     .string()
-    .url("Please enter a valid URL.")
+    .url("Please enter a valid URL.").refine(value=>/^https?:\/\//i.test(value),"Use an HTTP or HTTPS logo address")
     .max(2048, "URL is too long.")
     .nullable()
     .optional(),
@@ -105,7 +106,7 @@ export const updateSchoolSlugSchema = z.object({
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
 
       "Slug must be lowercase letters, numbers, hyphens"
-    ),
+    ).refine(validSchoolSlug,"This school URL is reserved or invalid"),
 });
 
 export type UpdateSchoolProfileInput = z.infer<

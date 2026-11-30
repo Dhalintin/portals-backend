@@ -27,6 +27,13 @@ function releaseConfigIssues(env) {
   } else if (env.EMAIL_PROVIDER === 'brevo') {
     if (!configured(env.BREVO_API_KEY)) issues.push('BREVO_API_KEY must be configured');
   } else issues.push('EMAIL_PROVIDER must enable brevo, resend or smtp');
+  const paymentProvider=env.ONLINE_PAYMENT_PROVIDER?.toLowerCase();
+  if(paymentProvider&&!['stripe','paystack'].includes(paymentProvider))issues.push('ONLINE_PAYMENT_PROVIDER must be stripe or paystack');
+  if(paymentProvider==='stripe'||(!paymentProvider&&env.STRIPE_SECRET_KEY)){
+    if(!configured(env.STRIPE_SECRET_KEY))issues.push('STRIPE_SECRET_KEY must be configured');
+    if(!configured(env.STRIPE_WEBHOOK_SECRET)||!env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_'))issues.push('STRIPE_WEBHOOK_SECRET must be the endpoint signing secret');
+    try{const accounts=JSON.parse(env.STRIPE_SCHOOL_ACCOUNTS||'{}');if(!accounts||Array.isArray(accounts)||typeof accounts!=='object'||Object.values(accounts).some(id=>typeof id!=='string'||!/^acct_[a-zA-Z0-9]+$/.test(id)))throw Error();}catch{issues.push('STRIPE_SCHOOL_ACCOUNTS must be a JSON object of school IDs and Stripe acct_ IDs');}
+  }
   return issues;
 }
 

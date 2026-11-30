@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inviteMemberSchema = exports.resetPasswordSchema = exports.forgotPasswordSchema = exports.completeInvitationSchema = exports.googleInvitationSchema = exports.googleLoginSchema = exports.acceptExistingPasswordInvitationSchema = exports.acceptExistingInvitationSchema = exports.acceptInvitationSchema = exports.refreshSchema = exports.registerSchoolAdminSchema = exports.loginSchema = exports.passwordSchema = void 0;
+const portalDomain_1 = require("../../lib/portalDomain");
 const zod_1 = require("zod");
 const client_1 = require("@prisma/client");
 exports.passwordSchema = zod_1.z
@@ -55,7 +56,7 @@ exports.registerSchoolAdminSchema = zod_1.z.object({
         .trim()
         .min(2, "Must be at least 2 characters long.")
         .max(60, "Must not exceed 60 characters.")
-        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase letters, numbers, hyphens").optional(),
+        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase letters, numbers, hyphens").refine(portalDomain_1.validSchoolSlug, "This school URL is reserved or invalid").optional(),
 });
 exports.refreshSchema = zod_1.z.object({
     refreshToken: zod_1.z.string().min(20, "Must be at least 20 characters long."),

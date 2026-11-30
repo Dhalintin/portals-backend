@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../lib/errors";
 import { auditService } from "../audit/audit.service";
@@ -6,6 +7,7 @@ import type { UpdateSiteInput } from "./site.validation";
 const siteSelect = {
   id: true,
   organizationId: true,
+  heroImageUrl:true,admissionsText:true,appearance:true,gallery:true,showAdmissions:true,showWhy:true,showGallery:true,
   heroTitle: true,
   heroSubtitle: true,
   aboutText: true,
@@ -81,6 +83,10 @@ export class SiteService {
 
   private toData(input: UpdateSiteInput) {
     return {
+      heroImageUrl:input.heroImageUrl,admissionsText:input.admissionsText,
+      showAdmissions:input.showAdmissions,showWhy:input.showWhy,showGallery:input.showGallery,
+      appearance:input.appearance===null?Prisma.DbNull:input.appearance,
+      gallery:input.gallery===null?Prisma.DbNull:input.gallery,
       heroTitle: input.heroTitle === undefined ? undefined : input.heroTitle,
       heroSubtitle:
         input.heroSubtitle === undefined ? undefined : input.heroSubtitle,
@@ -101,7 +107,7 @@ export class SiteService {
       whyFeatures:
         input.whyFeatures === undefined
           ? undefined
-          : input.whyFeatures ?? undefined,
+          : input.whyFeatures ?? Prisma.DbNull,
     };
   }
 }

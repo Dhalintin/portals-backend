@@ -5,7 +5,7 @@ import { requireSchool } from '../../middlewares/requireSchool';
 import { sendSuccess } from '../../lib/http';
 import { AppError } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
-import { billingAccess, billingWorkspace, manager, changeSponsorship, familyBilling, startBillingPayment, verifyBillingPayment, applyBillingCredit, quoteAnnual } from './termBilling';
+import { billingAccess, billingWorkspace, billingPaymentHistory, manager, changeSponsorship, familyBilling, startBillingPayment, verifyBillingPayment, applyBillingCredit, quoteAnnual } from './termBilling';
 import { assertParentChildAccess } from '../../auth/resourceAccess';
 const router = Router();
 router.use(authenticate, requireSchool);
@@ -18,7 +18,11 @@ catch (e) {
 router.get('/', handle(async (req) => { const sub = await prisma.subscription.findUnique({ where: { organizationId: req.auth.schoolId } }); return { plan: 'PER_STUDENT', status: (await billingAccess(req.auth.schoolId)).status, studentCap: 1000000, sponsorship: sub?.sponsorship ?? 'SCHOOL', studentCount: await prisma.student.count({ where: { organizationId: req.auth.schoolId, isActive: true } }) }; }));
 router.get('/access', handle(req => billingAccess(req.auth.schoolId)));
 router.get('/billing', handle(req => { if (!manager(req.auth))
-    throw new AppError(403, 'FORBIDDEN', 'School accounts access required'); return billingWorkspace(req.auth.schoolId); }));
+    throw new AppError(403, 'FORBIDDEN', 'School accounts access required'); return billingWorkspace(req.auth.schoolId, req.query.history !== 'false'); }));
+router.get('/payment-history', handle(req => {
+    if (!manager(req.auth)) throw new AppError(403, 'FORBIDDEN', 'School accounts access required');
+    return billingPaymentHistory(req.auth.schoolId, z.coerce.number().int().min(1).max(100000).default(1).parse(req.query.page));
+}));
 router.get('/quote/:id', handle(req => { if (!manager(req.auth))
     throw new AppError(403, 'FORBIDDEN', 'School accounts access required'); return quoteAnnual(req.auth.schoolId, z.string().uuid().parse(req.params.id)); }));
 router.patch('/sponsorship', handle(req => changeSponsorship(req.auth, req.body)));

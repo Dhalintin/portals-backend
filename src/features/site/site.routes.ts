@@ -12,7 +12,7 @@ const siteRoutes = Router();
 
 siteRoutes.use(authenticate, requireSchool);
 
-siteRoutes.get("/", c.get);
+siteRoutes.get("/", requirePermission("settings:write"), c.get);
 siteRoutes.patch(
   "/",
   requirePermission(PERMISSIONS["settings:write"]),

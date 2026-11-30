@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.feesService = exports.FeesService = void 0;
+const stripe_1 = require("../../lib/stripe");
 const termBilling_1 = require("../subscriptions/termBilling");
 const financeWorkspace_1 = require("./financeWorkspace");
 const rbac_1 = require("../../auth/rbac");
@@ -423,6 +424,25 @@ class FeesService {
             return tx.payment.findUniqueOrThrow({ where: { id }, include: { allocations: true, receipts: true } });
         });
     }
+    /** Provider-confirmed full refunds/disputes invalidate receipts and restore invoice balances. */
+    async reverseStripePayment(organizationId, id, reason) {
+        return (0, schoolTransaction_1.schoolTransaction)(organizationId, async (tx) => {
+            const payment = await tx.payment.findFirst({ where: { id, organizationId, source: 'STRIPE' }, include: { allocations: true, receipts: true } });
+            if (!payment)
+                throw new errors_1.AppError(404, 'NOT_FOUND', 'Stripe payment not found');
+            if (['REFUNDED', 'REVERSED'].includes(payment.status))
+                return { status: 'already_processed' };
+            const reversedAt = new Date();
+            await tx.payment.update({ where: { id }, data: { status: reason.includes('refunded') ? 'REFUNDED' : 'REVERSED', reversedAt, reversalReason: reason } });
+            await tx.paymentAllocation.updateMany({ where: { paymentId: id, reversedAt: null }, data: { reversedAt } });
+            await tx.receipt.updateMany({ where: { paymentId: id, organizationId, voidedAt: null }, data: { voidedAt: reversedAt } });
+            await tx.notificationOutbox.updateMany({ where: { organizationId, entityType: 'Receipt', entityId: { in: payment.receipts.map(r => r.id) }, status: 'PENDING' }, data: { status: 'CANCELLED', lockedAt: null, error: 'PAYMENT_REVERSED' } });
+            for (const invoiceId of new Set(payment.allocations.map(a => a.invoiceId)))
+                await recalculateInvoice(tx, invoiceId);
+            await tx.auditLog.create({ data: { organizationId, action: 'SETTINGS_CHANGED', entity: 'Payment', entityId: id, metadata: { operation: 'STRIPE_PAYMENT_REVERSED', reason } } });
+            return { status: 'reversed' };
+        });
+    }
     async createManualPayment(organizationId, input, recordedById, meta, transaction) {
         input = fees_validation_1.createManualPaymentSchema.parse(input);
         const requestHash = (0, crypto_1.createHash)("sha256").update(JSON.stringify({
@@ -646,8 +666,8 @@ class FeesService {
             },
             orderBy: { issuedAt: "desc" },
         });
-        const creditReceipts = await prisma_1.prisma.receipt.findMany({ where: { organizationId, invoiceId: null, payment: { recordedById: parentUserId, source: 'PAYSTACK', OR: studentIds.map(id => ({ providerPayload: { path: ['studentId'], equals: id } })) } }, select: { id: true, receiptNumber: true, amountNgn: true, issuedAt: true, voidedAt: true, payment: { select: { providerPayload: true } } } });
-        return { invoices: invoices.map(({ allocations, ...invoice }) => ({ ...invoice, items: (0, itemBalances_1.itemBalances)({ ...invoice, allocations }) })), creditReceipts: creditReceipts.map(({ payment, ...receipt }) => ({ ...receipt, studentId: payment.providerPayload?.studentId })), onlinePaymentsEnabled: !!(0, paymentConfig_1.parentPaymentSubaccount)(organizationId), bankAccount: await (0, bankAccount_1.bankTransferInstructions)(organizationId) };
+        const creditReceipts = await prisma_1.prisma.receipt.findMany({ where: { organizationId, invoiceId: null, payment: { recordedById: parentUserId, source: { in: ['PAYSTACK', 'STRIPE'] }, OR: studentIds.map(id => ({ providerPayload: { path: ['studentId'], equals: id } })) } }, select: { id: true, receiptNumber: true, amountNgn: true, issuedAt: true, voidedAt: true, payment: { select: { providerPayload: true } } } });
+        return { invoices: invoices.map(({ allocations, ...invoice }) => ({ ...invoice, items: (0, itemBalances_1.itemBalances)({ ...invoice, allocations }) })), creditReceipts: creditReceipts.map(({ payment, ...receipt }) => ({ ...receipt, studentId: payment.providerPayload?.studentId })), onlinePaymentsEnabled: (0, stripe_1.onlineProvider)() === 'STRIPE' ? (0, stripe_1.onlinePaymentsReady)() && !!(0, stripe_1.stripeSchoolAccount)(organizationId) : !!(0, paymentConfig_1.parentPaymentSubaccount)(organizationId), bankAccount: await (0, bankAccount_1.bankTransferInstructions)(organizationId) };
     }
     // ─── Bursar summary ────────────────────────────────────────────
     async bursarSummary(organizationId, opts) {
@@ -699,6 +719,9 @@ class FeesService {
         };
     }
     async initializeOnlinePayment(organizationId, input, recordedById, meta) {
+        const provider = input.provider ?? (0, stripe_1.onlineProvider)(), stripeAccount = provider === 'STRIPE' ? (0, stripe_1.stripeSchoolAccount)(organizationId) : null;
+        if (provider === 'STRIPE' && (!(0, stripe_1.onlinePaymentsReady)() || !stripeAccount))
+            throw new errors_1.AppError(503, 'PAYMENTS_UNAVAILABLE', 'Stripe is not connected to this school. Contact the school office.');
         if (!Number.isSafeInteger(input.amountNgn) || input.amountNgn <= 0 || !Number.isSafeInteger(input.amountNgn * 100)) {
             throw new errors_1.AppError(400, "INVALID_AMOUNT", "Payment amount must be a positive whole naira amount");
         }
@@ -737,13 +760,14 @@ class FeesService {
                     amountNgn: input.amountNgn,
                     status: "PENDING",
                     method: "ONLINE",
-                    source: "PAYSTACK",
+                    source: provider,
                     providerReference: reference,
                     recordedById,
                     note: input.studentId ? `Student ${input.studentId}` : undefined,
                     providerPayload: {
                         ...input.metadata,
                         subaccount: input.subaccount,
+                        ...(provider === 'STRIPE' ? { stripeAccount } : {}),
                         invoiceIds: input.invoiceIds ?? [],
                         studentId: input.studentId,
                     },
@@ -754,7 +778,11 @@ class FeesService {
         if (previousCheckout)
             return { paymentId: payment.id, reference: payment.providerReference, authorizationUrl: previousCheckout.authorization_url, accessCode: previousCheckout.access_code };
         const amountKobo = payment.amountNgn * 100;
-        const paystack = await (0, paystack_1.initializeTransaction)({
+        const stored = payment.providerPayload;
+        const paystack = payment.source === 'STRIPE' ? await (0, stripe_1.initializeStripeCheckout)({
+            email: input.email, amountKobo, reference: payment.providerReference, organizationId, paymentId: payment.id, kind: 'SCHOOL_FEES', account: stored.stripeAccount,
+            callbackUrl: input.callbackUrl || `${process.env.WEB_URL}/dashboard/fees`,
+        }) : await (0, paystack_1.initializeTransaction)({
             email: input.email,
             amountKobo,
             reference: payment.providerReference,
@@ -781,7 +809,7 @@ class FeesService {
             organizationId,
             entity: "Payment",
             entityId: payment.id,
-            metadata: { source: "PAYSTACK", reference },
+            metadata: { source: payment.source, reference: payment.providerReference },
             requestId: meta?.requestId,
         });
         return {
@@ -812,10 +840,10 @@ class FeesService {
             return (0, termBilling_1.verifyBillingPayment)(reference);
         return this.finalizePaystackPayment(reference, data, meta);
     }
-    async finalizePaystackPayment(reference, rawData, meta) {
+    async finalizePaystackPayment(reference, rawData, meta, source = 'PAYSTACK') {
         // 1. Find our pending payment
         const payment = await prisma_1.prisma.payment.findFirst({
-            where: { providerReference: reference, source: "PAYSTACK" },
+            where: { providerReference: reference, source },
         });
         if (!payment) {
             // Could be a payment we don't know about — ignore or log
@@ -829,7 +857,8 @@ class FeesService {
             return { status: "ignored", reason: "payment_closed", paymentId: payment.id };
         }
         // 2. Server-side verify with Paystack (never trust webhook body alone)
-        const verified = await (0, paystack_1.verifyTransaction)(reference);
+        const payload = payment.providerPayload;
+        const verified = payment.source === 'STRIPE' ? await (0, stripe_1.verifyStripeCheckout)(payload?.checkout?.access_code ?? rawData?.id ?? '', { reference, organizationId: payment.organizationId, paymentId: payment.id, kind: 'SCHOOL_FEES', account: payload?.stripeAccount }) : await (0, paystack_1.verifyTransaction)(reference);
         if (verified.status !== "success") {
             if (verified.status === "pending" || verified.status === "ongoing" || verified.status === "processing" || verified.status === "queued") {
                 return { status: "pending", paymentId: payment.id };
@@ -900,7 +929,7 @@ class FeesService {
                 }
             }
             await tx.auditLog.create({ data: { action: "PAYMENT_CREATED", organizationId: payment.organizationId,
-                    entity: "Payment", entityId: payment.id, metadata: { source: "PAYSTACK", reference, status: "SUCCESSFUL" }, requestId: meta?.requestId } });
+                    entity: "Payment", entityId: payment.id, metadata: { source: payment.source, reference, status: "SUCCESSFUL" }, requestId: meta?.requestId } });
             return updated;
         });
         return { status: "success", paymentId: result.id };
@@ -914,7 +943,7 @@ class FeesService {
             throw new errors_1.AppError(404, "NOT_FOUND", "Payment not found");
         return this.finalizePaystackPayment(reference, undefined, {
             requestId: undefined,
-        });
+        }, payment.source === 'STRIPE' ? 'STRIPE' : 'PAYSTACK');
     }
 }
 exports.FeesService = FeesService;

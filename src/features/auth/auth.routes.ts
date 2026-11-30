@@ -1,5 +1,5 @@
 import {studentLogin} from "../students/studentPortal";
-import { Router } from "express";
+import { Router,type RequestHandler } from "express";
 // import { validate } from "../../middleware/validate";
 // import { authenticate } from "../../middleware/authenticate";
 import {
@@ -26,18 +26,21 @@ import { ownProfile, updateOwnProfile, changeOwnPassword } from "./profile.servi
 
 const c = new AuthController();
 const router = Router();
+const schoolInvitation:RequestHandler=async(req,_res,next)=>{
+ try{const slug=req.get('X-Portal-School');if(slug)await invitationsService.inspect(req.body.token,slug);next();}catch(error){next(error);}
+};
 router.get("/google/config", (_req, res) => sendSuccess(res, { clientId: process.env.GOOGLE_CLIENT_ID || null }));
 router.post("/google", authLimiter, validate(googleLoginSchema), async (req, res, next) => {
   try { sendSuccess(res, await googleLogin(req.body.idToken, req.body.nonce, req.body.schoolSlug)); } catch (error) { next(error); }
 });
-router.post("/invitations/complete", authLimiter, validate(completeInvitationSchema), async (req, res, next) => {
+router.post("/invitations/complete", authLimiter, validate(completeInvitationSchema), schoolInvitation, async (req, res, next) => {
   try {
     const result = await invitationsService.accept(req.body.token, req.body.password, undefined, req.body.currentPassword,
       req.body.firstName && req.body.lastName ? { firstName: req.body.firstName, lastName: req.body.lastName } : undefined);
     sendSuccess(res, await authSessions.create(result.userId, result.schoolId, result.authVersion));
   } catch (error) { next(error); }
 });
-router.post("/invitations/accept-google", authLimiter, validate(googleInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-google", authLimiter, validate(googleInvitationSchema), schoolInvitation, async (req, res, next) => {
   try {
     const google = await verifiedGoogleProfile(req.body.idToken, req.body.nonce);
     const result = await invitationsService.accept(req.body.token, undefined, undefined, undefined,
@@ -45,17 +48,17 @@ router.post("/invitations/accept-google", authLimiter, validate(googleInvitation
     sendSuccess(res, await authSessions.create(result.userId, result.schoolId, result.authVersion));
   } catch (error) { next(error); }
 });
-router.post("/invitations/inspect", authLimiter, validate(acceptExistingInvitationSchema), async (req, res, next) => {
-  try { sendSuccess(res, await invitationsService.inspect(req.body.token)); } catch (error) { next(error); }
+router.post("/invitations/inspect", authLimiter, validate(acceptExistingInvitationSchema), schoolInvitation, async (req, res, next) => {
+  try { sendSuccess(res, await invitationsService.inspect(req.body.token,req.get("X-Portal-School"))); } catch (error) { next(error); }
 });
-router.post("/invitations/accept-existing-password", authLimiter, validate(acceptExistingPasswordInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-existing-password", authLimiter, validate(acceptExistingPasswordInvitationSchema), schoolInvitation, async (req, res, next) => {
   try { sendSuccess(res, await invitationsService.accept(req.body.token, undefined, undefined, req.body.currentPassword)); }
   catch (error) { next(error); }
 });
-router.post("/invitations/accept", authLimiter, validate(acceptInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept", authLimiter, validate(acceptInvitationSchema), schoolInvitation, async (req, res, next) => {
   try { sendSuccess(res, await invitationsService.accept(req.body.token, req.body.password)); } catch (error) { next(error); }
 });
-router.post("/invitations/accept-existing", authLimiter, authenticate, validate(acceptExistingInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-existing", authLimiter, authenticate, validate(acceptExistingInvitationSchema), schoolInvitation, async (req, res, next) => {
   try { sendSuccess(res, await invitationsService.accept(req.body.token, undefined, req.auth!.userId)); } catch (error) { next(error); }
 });
 

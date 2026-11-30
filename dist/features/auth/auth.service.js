@@ -188,7 +188,7 @@ class AuthService {
             if (!current?.isActive || current.authVersion !== user.authVersion)
                 return false;
             await tx.passwordResetToken.create({ data: { userId: user.id, tokenHash, expiresAt } });
-            await (0, authEmail_1.enqueueAuthEmail)(tx, user.email, "Reset your SchoolOS password", `Reset your password within one hour: ${(0, authEmail_1.authLink)("/reset-password", token)}\nIf you did not request this, ignore this email.`, expiresAt);
+            await (0, authEmail_1.enqueueAuthEmail)(tx, user.email, "Reset your PortaHive password", `Reset your password within one hour: ${(0, authEmail_1.authLink)("/reset-password", token)}\nIf you did not request this, ignore this email.`, expiresAt);
             return true;
         });
         if (!created)

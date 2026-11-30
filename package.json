@@ -19,7 +19,7 @@
     "test:integration": "node scripts/run-integration.cjs",
     "test:migrations": "node scripts/run-integration.cjs --migrations",
     "test:restore": "node scripts/run-integration.cjs --restore",
-    "test": "node scripts/legacy-retirement.cjs --clean && prisma generate && prisma validate && tsc --outDir .test-build && node --test tests/regression.test.cjs tests/auth-session.test.cjs tests/test-runner.test.cjs tests/auth-email.test.cjs tests/dependency-security.test.cjs tests/google-auth.test.cjs",
+    "test": "node scripts/legacy-retirement.cjs --clean && prisma generate && prisma validate && tsc --outDir .test-build && node --test tests/regression.test.cjs tests/auth-session.test.cjs tests/test-runner.test.cjs tests/auth-email.test.cjs tests/dependency-security.test.cjs tests/google-auth.test.cjs tests/stripe.test.cjs",
     "tsc": "tsc --watch"
   },
   "keywords": [],
@@ -44,6 +44,7 @@
     "morgan": "^1.12.1",
     "nodemailer": "^10.1.0",
     "pg": "^8.23.0",
+    "stripe": "^23.2.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

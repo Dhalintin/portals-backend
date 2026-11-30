@@ -24,7 +24,12 @@ router.get('/access', handle(req => (0, termBilling_1.billingAccess)(req.auth.sc
 router.get('/billing', handle(req => {
     if (!(0, termBilling_1.manager)(req.auth))
         throw new errors_1.AppError(403, 'FORBIDDEN', 'School accounts access required');
-    return (0, termBilling_1.billingWorkspace)(req.auth.schoolId);
+    return (0, termBilling_1.billingWorkspace)(req.auth.schoolId, req.query.history !== 'false');
+}));
+router.get('/payment-history', handle(req => {
+    if (!(0, termBilling_1.manager)(req.auth))
+        throw new errors_1.AppError(403, 'FORBIDDEN', 'School accounts access required');
+    return (0, termBilling_1.billingPaymentHistory)(req.auth.schoolId, zod_1.z.coerce.number().int().min(1).max(100000).default(1).parse(req.query.page));
 }));
 router.get('/quote/:id', handle(req => {
     if (!(0, termBilling_1.manager)(req.auth))

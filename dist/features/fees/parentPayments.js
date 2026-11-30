@@ -4,6 +4,8 @@ exports.parentCheckoutSchema = exports.parentPaymentSubaccount = void 0;
 exports.startParentCheckout = startParentCheckout;
 exports.parentPaymentStatus = parentPaymentStatus;
 exports.parentReceipt = parentReceipt;
+const stripe_1 = require("../../lib/stripe");
+const portalDomain_1 = require("../../lib/portalDomain");
 const paymentConfig_1 = require("./paymentConfig");
 var paymentConfig_2 = require("./paymentConfig");
 Object.defineProperty(exports, "parentPaymentSubaccount", { enumerable: true, get: function () { return paymentConfig_2.parentPaymentSubaccount; } });
@@ -23,19 +25,9 @@ async function startParentCheckout(auth, body) {
     if (!['PARENT', 'STUDENT'].includes(auth.orgRole ?? ''))
         throw new errors_1.AppError(403, 'FORBIDDEN', 'Parent access required');
     await (0, resourceAccess_1.assertParentChildAccess)(auth, input.studentId);
-    const subaccount = (0, paymentConfig_1.parentPaymentSubaccount)(organizationId);
-    if (!subaccount)
-        throw new errors_1.AppError(503, 'PAYMENTS_UNAVAILABLE', 'Online payment is not configured for this school. Use the school bank details or contact the office.');
+    const provider = (0, stripe_1.onlineProvider)(), subaccount = (0, paymentConfig_1.parentPaymentSubaccount)(organizationId);
     const origin = new URL(input.callbackOrigin).origin;
-    const allowed = [process.env.WEB_URL, ...(process.env.CORS_ORIGINS || '').split(',')].filter(Boolean).map(value => {
-        try {
-            return new URL(value.trim()).origin;
-        }
-        catch {
-            return '';
-        }
-    });
-    if (input.callbackOrigin !== origin || !allowed.includes(origin))
+    if (!(0, portalDomain_1.allowedPortalOrigin)(input.callbackOrigin))
         throw new errors_1.AppError(400, 'INVALID_CALLBACK', 'Return address is not allowed');
     const user = await prisma_1.prisma.user.findFirst({ where: { id: auth.userId, isActive: true }, select: { email: true } });
     if (!user)
@@ -55,12 +47,14 @@ async function startParentCheckout(auth, body) {
         if (previous.status === 'PENDING' && !payload?.checkout) {
             // A provider/network failure must not strand the original attempt or create a new charge reference.
             return fees_service_1.feesService.initializeOnlinePayment(organizationId, {
-                amountNgn: previous.amountNgn, email: payerEmail, idempotencyKey: input.idempotencyKey,
+                provider: previous.source, amountNgn: previous.amountNgn, email: payerEmail, idempotencyKey: input.idempotencyKey,
                 callbackUrl: origin + returnPath, subaccount: payload?.subaccount ?? subaccount, metadata: payload,
             }, auth.userId);
         }
         return { reference: previous.providerReference, authorizationUrl: previous.status === 'PENDING' ? payload?.checkout?.authorization_url : undefined, paymentId: previous.id };
     }
+    if (provider === 'STRIPE' ? (!(0, stripe_1.onlinePaymentsReady)() || !(0, stripe_1.stripeSchoolAccount)(organizationId)) : !subaccount)
+        throw new errors_1.AppError(503, 'PAYMENTS_UNAVAILABLE', 'Online payment is not configured for this school. Use the school bank details or contact the office.');
     const invoices = await prisma_1.prisma.invoice.findMany({
         where: { organizationId, studentId: input.studentId, status: { notIn: ['CANCELLED', 'DRAFT'] }, outstandingNgn: { gt: 0 }, items: { some: { id: { in: input.itemIds } } } },
         include: { items: true, allocations: { where: { reversedAt: null, payment: { status: 'SUCCESSFUL' } } } },
@@ -75,16 +69,16 @@ async function startParentCheckout(auth, body) {
     if (!Number.isSafeInteger(amountNgn) || amountNgn > 2147483647)
         throw new errors_1.AppError(400, 'INVALID_AMOUNT', 'Select fewer items for one payment');
     return fees_service_1.feesService.initializeOnlinePayment(organizationId, {
-        amountNgn, email: payerEmail,
+        provider, amountNgn, email: payerEmail,
         studentId: input.studentId, invoiceIds: invoices.map(invoice => invoice.id),
-        callbackUrl: origin + returnPath, subaccount, idempotencyKey: input.idempotencyKey,
+        callbackUrl: origin + returnPath, subaccount: subaccount ?? undefined, idempotencyKey: input.idempotencyKey,
         metadata: { itemSelections, selectionHash, parentUserId: auth.userId },
     }, auth.userId);
 }
 async function parentPaymentStatus(auth, reference) {
     if (!['PARENT', 'STUDENT'].includes(auth.orgRole ?? ''))
         throw new errors_1.AppError(403, 'FORBIDDEN', 'Parent access required');
-    const payment = await prisma_1.prisma.payment.findFirst({ where: { organizationId: auth.schoolId, source: 'PAYSTACK', providerReference: reference, recordedById: auth.userId } });
+    const payment = await prisma_1.prisma.payment.findFirst({ where: { organizationId: auth.schoolId, source: { in: ['PAYSTACK', 'STRIPE'] }, providerReference: reference, recordedById: auth.userId } });
     const studentId = payment?.providerPayload?.studentId;
     if (!payment || typeof studentId !== 'string')
         throw new errors_1.AppError(404, 'NOT_FOUND', 'Payment not found');

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateSchoolSlugSchema = exports.updateSchoolBrandingSchema = exports.updateSchoolProfileSchema = void 0;
+const portalDomain_1 = require("../../lib/portalDomain");
 const zod_1 = require("zod");
 const hexColor = zod_1.z
     .string()
@@ -64,7 +65,7 @@ exports.updateSchoolProfileSchema = zod_1.z.object({
 exports.updateSchoolBrandingSchema = zod_1.z.object({
     logoUrl: zod_1.z
         .string()
-        .url("Please enter a valid URL.")
+        .url("Please enter a valid URL.").refine(value => /^https?:\/\//i.test(value), "Use an HTTP or HTTPS logo address")
         .max(2048, "URL is too long.")
         .nullable()
         .optional(),
@@ -77,7 +78,7 @@ exports.updateSchoolSlugSchema = zod_1.z.object({
         .trim()
         .min(2, "Must be at least 2 characters long.")
         .max(60, "Must not exceed 60 characters.")
-        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase letters, numbers, hyphens"),
+        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase letters, numbers, hyphens").refine(portalDomain_1.validSchoolSlug, "This school URL is reserved or invalid"),
 });
 // import { z } from "zod";
 // const hexColor = z

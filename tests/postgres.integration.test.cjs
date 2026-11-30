@@ -2333,6 +2333,16 @@ async function billingSchool({daysAgo=40,termAgo=40,students=2,sponsorship='SCHO
 }
 async function platformToken(role='SUPER_ADMIN') {const u=await prisma.user.create({data:{email:crypto.randomUUID()+'@example.test',firstName:'Platform',lastName:'Billing',globalRole:role,passwordHash:await require('bcryptjs').hash(DEFAULT_TEST_PASSWORD,4)}});return {user:u,token:(await tokens(u.id,null)).accessToken};}
 async function transfer(f,amount,extra={}) {return billing.startBillingPayment(f.owner,{invoiceId:f.workspace.invoices[0].id,amountNgn:amount,channel:'TRANSFER',bankReference:crypto.randomUUID(),idempotencyKey:crypto.randomUUID(),...extra});}
+check('subscription history is lazy, paginated and scoped to the school',async()=>{
+ const f=await billingSchool(),token=(await tokens(a.ownerId,f.id)).accessToken,pending=await transfer(f,100);
+ const summary=await request('GET','/subscription/billing?history=false',token);
+ assert.equal(summary.status,200,JSON.stringify(summary.body));assert.equal(summary.body.data.payments.length,0);assert.ok(summary.body.data.invoices.length);
+ const history=await request('GET','/subscription/payment-history?page=1',token);
+ assert.equal(history.status,200,JSON.stringify(history.body));assert.ok(history.body.data.items.some(p=>p.id===pending.id));assert.ok(history.body.data.items.length<=25);assert.equal(history.body.data.page,1);assert.equal(history.body.data.items[0].requestHash,undefined);assert.equal(history.body.data.items[0].actorId,undefined);
+ const next=await request('GET','/subscription/payment-history?page=2',token);assert.equal(next.status,200);assert.equal(next.body.data.items.length,0);
+ const other=await request('GET','/subscription/payment-history',(await tokens(a.ownerId,a.id)).accessToken);assert.equal(other.status,200);assert.ok(other.body.data.items.every(p=>p.id!==pending.id));
+ for(const id of [a.teacherId,a.parentUserId])assert.equal((await request('GET','/subscription/payment-history',(await tokens(id,a.id)).accessToken)).status,403);
+});
 check('subscription policy: exact grace boundary, no stacked grace, paid term and extension',async()=>{
  const day=86400000,start=new Date('2026-01-01T00:00:00Z'),due=new Date(+start+30*day),invoice={startDate:start,endDate:new Date(+start+90*day),balanceDueAt:due,totalNgn:90000,paidNgn:45000},base={trialEnds:start,accessUntil:null,invoice,arrears:false};
  assert.deepEqual(billing.evaluateAccess({...base,now:due}),{status:'INSTALMENT',canWrite:true});
@@ -2512,4 +2522,97 @@ check('subscription bank transfer never calls Paystack after a failed online att
  const bank={invoiceId:online.invoiceId,amountNgn:300,channel:'TRANSFER',bankReference:'BANK-'+crypto.randomUUID(),idempotencyKey:online.idempotencyKey};
  assert.equal((await request('POST','/subscription/payments',token,bank)).status,409);
  const submitted=await request('POST','/subscription/payments',token,{...bank,idempotencyKey:crypto.randomUUID()});assert.equal(submitted.status,200,JSON.stringify(submitted.body));assert.equal(submitted.body.data.channel,'TRANSFER');assert.equal(submitted.body.data.status,'PENDING');assert.equal(gateway.mock.callCount(),1);assert.equal((await billing.billingWorkspace(f.id)).invoices[0].paidNgn,0);
+});
+
+
+check('PortaHive school websites save public content and appearance only inside the authenticated school',async()=>{
+ const owner=(await tokens(a.ownerId,a.id)).accessToken,teacher=(await tokens(a.teacherId,a.id)).accessToken;
+ const payload={heroTitle:'Welcome to Alpha',heroSubtitle:'A school community',aboutText:'About our school',heroImageUrl:'https://images.example.test/campus.jpg',admissionsText:'Apply at our school office',appearance:{theme:'horizon',background:'#F0F6FF',heading:'#123456',header:'#183444'},gallery:[{url:'https://images.example.test/class.jpg',caption:'Our classrooms'}],whyFeatures:[{id:'learning',title:'Learning',body:'Small group learning.'}],showAdmissions:true,showGallery:true,showWhy:true};
+ const saved=await request('PATCH','/site',owner,payload);assert.equal(saved.status,200,JSON.stringify(saved.body));assert.equal(saved.body.data.appearance.background,payload.appearance.background);
+ const pub=await request('GET','/public/schools/'+a.slug);assert.equal(pub.status,200);assert.equal(pub.body.data.site.heroTitle,payload.heroTitle);assert.equal(pub.body.data.site.gallery[0].caption,'Our classrooms');assert.equal(pub.body.data.site.appearance.theme,'horizon');assert.equal(pub.body.data.site.organizationId,undefined);
+ const other=await request('GET','/public/schools/'+b.slug);assert.ok(other.body.data.site?.heroTitle!==payload.heroTitle);
+ assert.equal((await request('PATCH','/site',teacher,payload)).status,403);
+ for(const invalid of [{organizationId:b.id},{appearance:{theme:'../../unsafe'}},{appearance:{theme:'<script>'}},{appearance:{background:'url(javascript:alert(1))'}},{heroImageUrl:'javascript:alert(1)'},{websiteUrl:'javascript:alert(1)'},{gallery:Array.from({length:13},()=>({url:'https://image.test/a.jpg',caption:'A'}))}])assert.equal((await request('PATCH','/site',owner,invalid)).status,400,JSON.stringify(invalid));
+ const reset=await request('PATCH','/site',owner,{appearance:null,gallery:null,whyFeatures:null});assert.equal(reset.status,200);assert.equal(reset.body.data.appearance,null);assert.equal(reset.body.data.gallery,null);assert.equal(reset.body.data.whyFeatures,null);
+});
+check('PortaHive subdomains bind authenticated requests to their own school',async()=>{
+ const token=(await tokens(a.ownerId,a.id)).accessToken;
+ assert.equal((await request('GET','/students',token,undefined,{'X-Portal-School':a.slug})).status,200);
+ const wrong=await request('GET','/students',token,undefined,{'X-Portal-School':b.slug});assert.equal(wrong.status,403);assert.equal(wrong.body.error.code,'WRONG_SCHOOL');
+ const update=await request('PATCH','/schools/slug',token,{slug:'admin'});assert.equal(update.status,400);
+});
+
+check('PortaHive invitation on the wrong school host cannot consume the token',async()=>{
+ const token=crypto.randomBytes(32).toString('hex'),email='host-invitation-'+crypto.randomUUID()+'@example.test';
+ const invite=await prisma.schoolInvitation.create({data:{organizationId:a.id,email,firstName:'',lastName:'',role:'TEACHER',invitedById:a.ownerId,tokenHash:sha256(token),expiresAt:new Date(Date.now()+3600000)}});
+ const wrong=await request('POST','/auth/invitations/complete',null,{token,password:'Password1234',firstName:'School',lastName:'Teacher'},{'X-Portal-School':b.slug});assert.equal(wrong.status,400,JSON.stringify(wrong.body));assert.equal(wrong.body.error.code,'INVALID_INVITATION');
+ assert.equal((await prisma.schoolInvitation.findUniqueOrThrow({where:{id:invite.id}})).acceptedAt,null);assert.equal(await prisma.user.findUnique({where:{email}}),null);
+ assert.equal((await request('POST','/auth/invitations/inspect',null,{token},{'X-Portal-School':a.slug})).status,200);
+});
+const {stripeFixture}=require('./stripe-fixture.cjs');
+async function stripeWebhookRequest(f,type,object,tampered=false){const signed=f.signed(type,object),response=await fetch(base+'/payments/stripe/webhook',{method:'POST',headers:{'content-type':'application/json','stripe-signature':signed.signature},body:signed.raw+(tampered?' ':'')});return {status:response.status,body:await response.json()};}
+check('Stripe school fees: item checkout, duplicate webhooks, scoped receipts and full refund',async()=>{
+ const f=stripeFixture(mock,[a.id,b.id]);
+ try{
+  const {startParentCheckout,parentPaymentStatus,parentReceipt}=require('../.test-build/features/fees/parentPayments');
+  const auth={userId:a.parentUserId,schoolId:a.id,orgRole:'PARENT'},bill=await prisma.invoice.create({data:{organizationId:a.id,studentId:a.studentId,invoiceNumber:'STRIPE-'+crypto.randomUUID(),totalNgn:15500,outstandingNgn:15500,status:'ISSUED',items:{create:[{description:'Tuition',amountNgn:12000},{description:'PTA',amountNgn:3500}]}},include:{items:true}}),pta=bill.items.find(i=>i.description==='PTA');
+  const input={studentId:a.studentId,itemIds:[pta.id],idempotencyKey:crypto.randomUUID(),callbackOrigin:process.env.WEB_URL};
+  const one=await startParentCheckout(auth,input),retry=await startParentCheckout(auth,input);assert.equal(one.reference,retry.reference);
+  const saved=await prisma.payment.findUniqueOrThrow({where:{id:one.paymentId}});assert.equal(saved.source,'STRIPE');assert.equal(saved.amountNgn,3500);const session=f.complete(saved.providerPayload.checkout.access_code);assert.equal(f.calls[0].body.payment_intent_data.transfer_data.destination,'acct_fixture0');
+  assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session,true)).status,400);
+  for(let i=0;i<2;i++)assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);
+  assert.equal((await prisma.invoice.findUniqueOrThrow({where:{id:bill.id}})).outstandingNgn,12000);
+  const receipts=await prisma.receipt.findMany({where:{paymentId:saved.id}});assert.equal(receipts.length,1);assert.equal(receipts[0].items[0].description,'PTA');
+  assert.equal((await parentPaymentStatus(auth,one.reference)).status,'already_processed');assert.equal((await parentReceipt(auth,receipts[0].id)).amountNgn,3500);
+  await assert.rejects(parentPaymentStatus({...auth,schoolId:b.id,userId:b.parentUserId},one.reference),{code:'NOT_FOUND'});
+  const charge=session.payment_intent.latest_charge;charge.refunded=true;charge.amount_refunded=charge.amount;
+  for(let i=0;i<2;i++)assert.equal((await stripeWebhookRequest(f,'charge.refunded',charge)).status,200);
+  assert.equal((await prisma.payment.findUniqueOrThrow({where:{id:saved.id}})).status,'REFUNDED');assert.equal((await prisma.invoice.findUniqueOrThrow({where:{id:bill.id}})).outstandingNgn,15500);assert.ok((await prisma.receipt.findUniqueOrThrow({where:{id:receipts[0].id}})).voidedAt);
+  assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);assert.equal((await prisma.invoice.findUniqueOrThrow({where:{id:bill.id}})).outstandingNgn,15500);
+ }finally{f.restore();}
+});
+check('Stripe school fees never fall back to platform collection without a school account',async()=>{
+ const f=stripeFixture(mock,[]);try{await assert.rejects(feesService.initializeOnlinePayment(a.id,{amountNgn:100,email:'payer@example.test',callbackUrl:process.env.WEB_URL+'/parent/fees'},a.parentUserId),{code:'PAYMENTS_UNAVAILABLE'});assert.equal(f.calls.length,0);}finally{f.restore();}
+});
+check('Stripe subscriptions: annual settlement, duplicate callbacks and refund revoke access',async()=>{
+ const f=stripeFixture(mock);try{
+  const school=await billingSchool({annual:true,students:1}),amount=(await billing.quoteAnnual(school.id,school.workspace.invoices[0].id)).amountNgn;
+  const input={invoiceId:school.workspace.invoices[0].id,amountNgn:amount,annual:true,channel:'STRIPE',callbackOrigin:process.env.WEB_URL,idempotencyKey:crypto.randomUUID()};
+  const one=await billing.startBillingPayment(school.owner,input),retry=await billing.startBillingPayment(school.owner,input);assert.equal(one.id,retry.id);assert.ok(one.checkoutUrl.startsWith('https://checkout.stripe.com/'));const saved=await prisma.billingPayment.findUniqueOrThrow({where:{id:one.id}});assert.ok(saved.providerSessionId);assert.equal(f.calls[0].body.payment_intent_data.transfer_data,undefined);const session=f.complete(saved.providerSessionId);
+  for(let i=0;i<2;i++)assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);
+  const paid=await billing.billingWorkspace(school.id);assert.equal(paid.access.status,'PAID');assert.equal(paid.invoices.reduce((n,i)=>n+i.paidNgn,0),amount);assert.equal(await prisma.billingAllocation.count({where:{paymentId:one.id}}),3);
+  const charge=session.payment_intent.latest_charge;charge.refunded=true;charge.amount_refunded=charge.amount;assert.equal((await stripeWebhookRequest(f,'charge.refunded',charge)).status,200);
+  const reversed=await billing.billingWorkspace(school.id);assert.ok(reversed.invoices.every(i=>i.paidNgn===0&&i.unitPriceNgn===300));assert.equal(reversed.access.canWrite,false);
+ }finally{f.restore();}
+});
+check('Stripe subscriptions verify amount and identity and recover a session before checkout was saved',async()=>{
+ const f=stripeFixture(mock);try{
+  const school=await billingSchool({students:1}),one=await billing.startBillingPayment(school.owner,{invoiceId:school.workspace.invoices[0].id,amountNgn:300,channel:'STRIPE',callbackOrigin:process.env.WEB_URL,idempotencyKey:crypto.randomUUID()}),saved=await prisma.billingPayment.findUniqueOrThrow({where:{id:one.id}}),session=f.complete(saved.providerSessionId);
+  session.amount_total=29900;session.payment_intent.amount_received=29900;
+  const mismatch=await stripeWebhookRequest(f,'checkout.session.completed',session);assert.equal(mismatch.status,409);assert.equal(await prisma.billingAllocation.count({where:{paymentId:one.id}}),0);
+  session.amount_total=30000;session.payment_intent.amount_received=30000;
+  await prisma.billingPayment.update({where:{id:one.id},data:{providerSessionId:null,checkoutUrl:null}});
+  assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);assert.equal((await prisma.billingPayment.findUniqueOrThrow({where:{id:one.id}})).providerSessionId,session.id);
+ }finally{f.restore();}
+});
+check('Stripe family contribution supports parent and student payment paths',async()=>{
+ const f=stripeFixture(mock);try{
+  for(const role of ['PARENT','STUDENT']){
+   const school=await billingSchool({students:1,sponsorship:'PARENT',share:0});let auth=school.parent;
+   if(role==='STUDENT'){const user=await prisma.user.create({data:{email:crypto.randomUUID()+'@example.test',firstName:'Student',lastName:'Stripe'}});await prisma.student.update({where:{id:school.kids[0].id},data:{userId:user.id,contactEmail:'receipt@example.test'}});auth={...school.owner,userId:user.id,orgRole:'STUDENT',orgRoles:['STUDENT'],permissions:[]};}
+   const one=await billing.startBillingPayment(auth,{invoiceId:school.workspace.invoices[0].id,studentId:school.kids[0].id,amountNgn:300,channel:'STRIPE',callbackOrigin:process.env.WEB_URL,idempotencyKey:crypto.randomUUID()}),saved=await prisma.billingPayment.findUniqueOrThrow({where:{id:one.id}}),session=f.complete(saved.providerSessionId);
+   assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);assert.equal((await billing.familyBilling(auth,school.kids[0].id)).outstandingNgn,0);
+   assert.equal(f.calls.at(-1).body.payment_intent_data.transfer_data,undefined);
+  }
+ }finally{f.restore();}
+});
+check('Stripe disputes reverse fees and partial refunds create a durable reconciliation record',async()=>{
+ const f=stripeFixture(mock,[a.id]);try{
+  const one=await feesService.initializeOnlinePayment(a.id,{amountNgn:100,email:'payer@example.test',callbackUrl:process.env.WEB_URL+'/dashboard/fees'},a.ownerId),saved=await prisma.payment.findUniqueOrThrow({where:{id:one.paymentId}}),session=f.complete(saved.providerPayload.checkout.access_code);
+  assert.equal((await stripeWebhookRequest(f,'checkout.session.completed',session)).status,200);
+  const charge=session.payment_intent.latest_charge;charge.amount_refunded=100;
+  const partial=await stripeWebhookRequest(f,'charge.refunded',charge);assert.equal(partial.status,200);assert.equal(partial.body.data.status,'requires_reconciliation');await stripeWebhookRequest(f,'charge.refunded',charge);
+  assert.equal(await prisma.auditLog.count({where:{organizationId:a.id,entity:'StripeReconciliation',metadata:{path:['paymentId'],equals:saved.id}}}),1);
+  charge.disputed=true;assert.equal((await stripeWebhookRequest(f,'charge.dispute.created',{id:'dp_fixture',charge:charge.id})).status,200);assert.equal((await prisma.payment.findUniqueOrThrow({where:{id:saved.id}})).status,'REVERSED');
+ }finally{f.restore();}
 });

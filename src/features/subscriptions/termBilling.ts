@@ -1,3 +1,5 @@
+import {onlineProvider,onlinePaymentsReady,initializeStripeCheckout,verifyStripeCheckout} from '../../lib/stripe';
+import {allowedPortalOrigin} from "../../lib/portalDomain";
 import type { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -81,12 +83,12 @@ export async function billingAccess(organizationId: string) {
     });
 }
 function display(invoice: Invoice) { return { id: invoice.id, termId: invoice.termId, term: invoice.term.name, session: invoice.term.session.name, sessionId: invoice.term.sessionId, startDate: invoice.startDate, endDate: invoice.endDate, balanceDueAt: invoice.balanceDueAt, unitPriceNgn: invoice.unitPriceNgn, annualPrepaid: invoice.annualPrepaid, sponsorship: invoice.sponsorship, schoolSharePercent: invoice.schoolSharePercent, ...amounts(invoice) }; }
-export async function billingWorkspace(organizationId: string) {
+export async function billingWorkspace(organizationId: string, includeHistory = true) {
     const access = await billingAccess(organizationId);
     return schoolTransaction(organizationId, async (tx) => {
-        const sub = await settings(tx, organizationId), invoices = await tx.termSubscription.findMany({ where: { organizationId }, include: invoiceInclude, orderBy: { startDate: 'desc' } }), payments = await tx.billingPayment.findMany({ where: { organizationId }, include: { allocations: true }, orderBy: { createdAt: 'desc' }, take: 100 }), bank = await tx.platformBillingSettings.findUnique({ where: { id: 'billing' } });
+        const sub = await settings(tx, organizationId), invoices = await tx.termSubscription.findMany({ where: { organizationId }, include: invoiceInclude, orderBy: { startDate: 'desc' } }), payments = includeHistory ? await tx.billingPayment.findMany({ where: { organizationId }, include: { allocations: true }, orderBy: { createdAt: 'desc' }, take: 100 }) : [], bank = await tx.platformBillingSettings.findUnique({ where: { id: 'billing' } });
         const confirmed = await tx.billingPayment.aggregate({ where: { organizationId, status: 'CONFIRMED' }, _sum: { amountNgn: true } }), allocated = await tx.billingAllocation.aggregate({ where: { invoice: { organizationId }, payment: { status: 'CONFIRMED' } }, _sum: { amountNgn: true } });
-        return { priceNgn: 300, access, sponsorship: sub.sponsorship, schoolSharePercent: sub.schoolSharePercent, paymentSchedule: sub.paymentSchedule, invoices: invoices.map(display), payments, creditNgn: (confirmed._sum.amountNgn ?? 0) - (allocated._sum.amountNgn ?? 0), bank, onlineEnabled: !!process.env.PAYSTACK_SECRET_KEY, annualDiscountPercent: 10 };
+        return { priceNgn: 300, access, sponsorship: sub.sponsorship, schoolSharePercent: sub.schoolSharePercent, paymentSchedule: sub.paymentSchedule, invoices: invoices.map(display), payments, creditNgn: (confirmed._sum.amountNgn ?? 0) - (allocated._sum.amountNgn ?? 0), bank, onlineEnabled:onlinePaymentsReady(),onlineChannel:onlineProvider(), annualDiscountPercent: 10 };
     });
 }
 export async function changeSponsorship(auth: AuthContext, raw: unknown) {
@@ -118,7 +120,7 @@ export async function familyBilling(auth: AuthContext, studentId: string) {
             return null;
         const paid = await tx.billingPayment.aggregate({ where: { organizationId: auth.schoolId!, invoiceId: invoice.id, studentId, status: 'CONFIRMED' }, _sum: { amountNgn: true } });
         const shareNgn = Math.round(invoice.unitPriceNgn * (100 - invoice.schoolSharePercent) / 100);
-        return { invoiceId: invoice.id, term: invoice.term.name, session: invoice.term.session.name, shareNgn, paidNgn: paid._sum.amountNgn ?? 0, outstandingNgn: Math.min(Math.max(0, shareNgn - (paid._sum.amountNgn ?? 0)), amounts(invoice).outstandingNgn), schoolResponsible: true, receiptEmail: auth.orgRole === 'STUDENT' ? (await tx.student.findFirst({ where: { id: studentId, organizationId: auth.schoolId! }, select: { contactEmail: true } }))?.contactEmail : null, payments: await tx.billingPayment.findMany({ where: { organizationId: auth.schoolId!, invoiceId: invoice.id, studentId, actorId: auth.userId }, select: { id: true, reference: true, status: true, amountNgn: true, checkoutUrl: true, paidAt: true }, orderBy: { createdAt: 'desc' }, take: 20 }) };
+        return { invoiceId: invoice.id, term: invoice.term.name, session: invoice.term.session.name, shareNgn, paidNgn: paid._sum.amountNgn ?? 0, outstandingNgn: Math.min(Math.max(0, shareNgn - (paid._sum.amountNgn ?? 0)), amounts(invoice).outstandingNgn), schoolResponsible: true, onlineEnabled:onlinePaymentsReady(),onlineChannel:onlineProvider(),receiptEmail: auth.orgRole === 'STUDENT' ? (await tx.student.findFirst({ where: { id: studentId, organizationId: auth.schoolId! }, select: { contactEmail: true } }))?.contactEmail : null, payments: await tx.billingPayment.findMany({ where: { organizationId: auth.schoolId!, invoiceId: invoice.id, studentId, actorId: auth.userId }, select: { id: true, reference: true, status: true, amountNgn: true, checkoutUrl: true, paidAt: true }, orderBy: { createdAt: 'desc' }, take: 20 }) };
     });
 }
 async function annualInvoices(tx: DB, organizationId: string, invoice: Invoice) {
@@ -137,18 +139,18 @@ async function annualInvoices(tx: DB, organizationId: string, invoice: Invoice) 
     return invoices;
 }
 export async function startBillingPayment(auth: AuthContext, raw: unknown) {
-    const input = z.object({ invoiceId: z.string().uuid(), amountNgn: money.optional(), studentId: z.string().uuid().optional(), annual: z.boolean().default(false), channel: z.enum(['PAYSTACK', 'TRANSFER']), idempotencyKey: z.string().uuid(), bankReference: z.string().trim().min(4).max(120).optional(), note: z.string().trim().max(500).optional(), callbackOrigin: z.string().url().optional() }).strict().parse(raw);
+    const input = z.object({ invoiceId: z.string().uuid(), amountNgn: money.optional(), studentId: z.string().uuid().optional(), annual: z.boolean().default(false), channel: z.enum(['PAYSTACK','STRIPE', 'TRANSFER']), idempotencyKey: z.string().uuid(), bankReference: z.string().trim().min(4).max(120).optional(), note: z.string().trim().max(500).optional(), callbackOrigin: z.string().url().optional() }).strict().parse(raw);
     const org = auth.schoolId!;
     if (input.studentId)
         await familyStudent(auth, input.studentId);
     else if (!manager(auth))
         throw new AppError(403, 'FORBIDDEN', 'School accounts access required.');
-    if (input.studentId && (input.channel !== 'PAYSTACK' || input.annual))
+    if (input.studentId && (input.channel === 'TRANSFER' || input.annual))
         throw new AppError(400, 'INVALID_PAYMENT', 'Families can pay only their own term contribution online. Pay through the school for a bank transfer.');
     let origin: string | undefined;
-    if (input.channel === 'PAYSTACK') {
+    if (input.channel !== 'TRANSFER') {
         origin = input.callbackOrigin;
-        if (!origin || !env.CORS_ORIGINS.split(',').map(x => x.trim()).includes(origin))
+        if (!origin || !allowedPortalOrigin(origin))
             throw new AppError(400, 'INVALID_CALLBACK', 'Use the configured portal address.');
     }
     const requestHash = hash({ ...input, callbackOrigin: origin }), payment = await schoolTransaction(org, async (tx) => {
@@ -191,7 +193,7 @@ export async function startBillingPayment(auth: AuthContext, raw: unknown) {
         return tx.billingPayment.create({ data: { organizationId: org, invoiceId: invoice.id, studentId: input.studentId, actorId: auth.userId, amountNgn, annual: input.annual, channel: input.channel, idempotencyKey: input.idempotencyKey, requestHash, reference: 'SCHSUB-' + randomUUID(), externalReference: input.channel === 'TRANSFER' ? input.bankReference!.toUpperCase() : null, note: input.note } }).catch((error: unknown) => { if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002')
             throw new AppError(409, 'DUPLICATE_REFERENCE', 'This bank reference or payment attempt already exists. Review the existing payment.'); throw error; });
     });
-    if (payment.channel === 'PAYSTACK' && payment.status === 'PENDING' && !payment.checkoutUrl) {
+    if (payment.channel !== 'TRANSFER' && payment.status === 'PENDING' && !payment.checkoutUrl) {
         const user = await prisma.user.findUniqueOrThrow({ where: { id: auth.userId }, select: { email: true } });
         let email = user.email;
         if (input.studentId && auth.orgRole === 'STUDENT') {
@@ -200,8 +202,9 @@ export async function startBillingPayment(auth: AuthContext, raw: unknown) {
                 throw new AppError(400, 'EMAIL_REQUIRED', 'Add your receipt email in student settings before paying.');
             email = student.contactEmail;
         }
-        const checkout = await initializeTransaction({ email, amountKobo: payment.amountNgn * 100, reference: payment.reference, callback_url: origin + (input.studentId ? (auth.orgRole === 'STUDENT' ? '/student/fees' : '/parent/fees') : '/dashboard/subscription'), metadata: { kind: 'SCHOOLOS_SUBSCRIPTION', organizationId: org } });
-        await prisma.billingPayment.updateMany({ where: { id: payment.id, status: 'PENDING', checkoutUrl: null }, data: { checkoutUrl: checkout.authorization_url } });
+        const callbackUrl=origin+(input.studentId?(auth.orgRole==='STUDENT'?'/student/fees':'/parent/fees'):'/dashboard/subscription');
+        const checkout = payment.channel==='STRIPE'?await initializeStripeCheckout({email,amountKobo:payment.amountNgn*100,reference:payment.reference,organizationId:org,paymentId:payment.id,kind:'PLATFORM_SUBSCRIPTION',callbackUrl}):await initializeTransaction({ email, amountKobo: payment.amountNgn * 100, reference: payment.reference, callback_url: origin + (input.studentId ? (auth.orgRole === 'STUDENT' ? '/student/fees' : '/parent/fees') : '/dashboard/subscription'), metadata: { kind: 'SCHOOLOS_SUBSCRIPTION', organizationId: org } });
+        await prisma.billingPayment.updateMany({ where: { id: payment.id, status: 'PENDING', checkoutUrl: null }, data: { checkoutUrl: checkout.authorization_url,...(payment.channel==='STRIPE'?{providerSessionId:checkout.access_code}:{}) } });
         return { ...payment, checkoutUrl: checkout.authorization_url };
     }
     return payment;
@@ -242,13 +245,13 @@ async function allocate(tx: DB, payment: {
     }
     return remaining;
 }
-export async function verifyBillingPayment(reference: string) {
+export async function verifyBillingPayment(reference: string, stripeSessionId?:string) {
     const pending = await prisma.billingPayment.findUnique({ where: { reference } });
-    if (!pending || pending.channel !== 'PAYSTACK')
+    if (!pending || !['PAYSTACK','STRIPE'].includes(pending.channel))
         throw new AppError(404, 'NOT_FOUND', 'Subscription payment not found');
     if (pending.status === 'CONFIRMED')
         return pending;
-    const verified = await verifyTransaction(reference);
+    const verified=pending.channel==='STRIPE'?await verifyStripeCheckout(pending.providerSessionId??stripeSessionId??'',{reference,organizationId:pending.organizationId,paymentId:pending.id,kind:'PLATFORM_SUBSCRIPTION'}):await verifyTransaction(reference);
     if (verified.status !== 'success') {
         if (['failed', 'abandoned', 'reversed'].includes(verified.status))
             await prisma.billingPayment.updateMany({ where: { id: pending.id, status: 'PENDING' }, data: { status: 'REJECTED', note: 'Provider status: ' + verified.status } });
@@ -262,7 +265,7 @@ export async function verifyBillingPayment(reference: string) {
             return p;
         if (p.status === 'REVERSED')
             throw new AppError(409, 'PAYMENT_REVERSED', 'Payment was reversed.');
-        const result = await tx.billingPayment.update({ where: { id: p.id }, data: { status: 'CONFIRMED', paidAt: verified.paid_at ? new Date(verified.paid_at) : new Date(), reviewedAt: new Date() } });
+        const result = await tx.billingPayment.update({ where: { id: p.id }, data: { status: 'CONFIRMED',...(p.channel==='STRIPE'&&!p.providerSessionId&&stripeSessionId?{providerSessionId:stripeSessionId}:{}), paidAt: verified.paid_at ? new Date(verified.paid_at) : new Date(), reviewedAt: new Date() } });
         await allocate(tx, result);
         await tx.auditLog.create({ data: { organizationId: p.organizationId, actorId: p.actorId, action: 'PAYMENT_CREATED', entity: 'BillingPayment', entityId: p.id, metadata: { operation: 'SUBSCRIPTION_PAYMENT_VERIFIED', reference, amountNgn: p.amountNgn } } });
         return result;
@@ -333,4 +336,32 @@ export async function quoteAnnual(organizationId: string, invoiceId: string) {
         const rows = terms.map(t => { const i = invoices.find(i => i.termId === t.id), students = i ? new Set([...i.seats.map(s => s.studentId), ...(i.endDate >= new Date() ? active.map(s => s.id) : [])]).size : active.length; return { term: t.name, students, amountNgn: Math.max(0, students * 270 - (i ? amounts(i).paidNgn : 0)) }; });
         return { amountNgn: rows.reduce((n, i) => n + i.amountNgn, 0), terms: rows, discountPercent: 10 };
     });
+}
+
+/** History is deliberately separate from the term overview and scoped to the school. */
+export async function billingPaymentHistory(organizationId: string, page = 1) {
+    const pageSize = 25;
+    const where = { organizationId };
+    const [items, total] = await prisma.$transaction([
+        prisma.billingPayment.findMany({ where, select: {id:true,invoiceId:true,reference:true,amountNgn:true,status:true,channel:true,checkoutUrl:true,createdAt:true,paidAt:true,note:true}, orderBy: [{createdAt:'desc'},{id:'desc'}], skip:(page-1)*pageSize,take:pageSize }),
+        prisma.billingPayment.count({where}),
+    ]);
+    return {items,total,page,totalPages:Math.ceil(total/pageSize)};
+}
+
+export async function reverseStripeBillingPayment(reference:string,reason:string){
+ const known=await prisma.billingPayment.findUnique({where:{reference}});
+ if(!known||known.channel!=='STRIPE')throw new AppError(404,'NOT_FOUND','Stripe subscription payment not found');
+ return schoolTransaction(known.organizationId,async tx=>{
+  const payment=await tx.billingPayment.findUniqueOrThrow({where:{id:known.id}});
+  if(payment.status==='REVERSED')return payment;
+  const result=await tx.billingPayment.update({where:{id:payment.id},data:{status:'REVERSED',reviewedAt:new Date(),note:reason}});
+  if(payment.annual){
+   const anchor=await tx.termSubscription.findUniqueOrThrow({where:{id:payment.invoiceId},include:{term:true}});
+   const others=await tx.billingPayment.count({where:{organizationId:payment.organizationId,annual:true,status:'CONFIRMED',invoice:{term:{sessionId:anchor.term.sessionId}}}});
+   if(!others)await tx.termSubscription.updateMany({where:{organizationId:payment.organizationId,term:{sessionId:anchor.term.sessionId}},data:{unitPriceNgn:300,annualPrepaid:false}});
+  }
+  await tx.auditLog.create({data:{organizationId:payment.organizationId,action:'SETTINGS_CHANGED',entity:'BillingPayment',entityId:payment.id,metadata:{operation:'STRIPE_PAYMENT_REVERSED',reference,reason}}});
+  return result;
+ });
 }

@@ -16,6 +16,7 @@ test('test environment replaces configured database and token/provider secrets w
   assert.equal(env.DATABASE_URL, url); assert.equal(env.DIRECT_URL, url);
   assert.equal(env.TEST_DATABASE_URL, url); assert.equal(env.NODE_ENV, 'test');
   assert.equal(env.PAYSTACK_SECRET_KEY, 'integration-paystack-secret');
+  assert.equal(env.STRIPE_SECRET_KEY,'');assert.equal(env.STRIPE_WEBHOOK_SECRET,'');assert.equal(env.ONLINE_PAYMENT_PROVIDER,'paystack');
   assert.equal(env.CORS_ORIGINS, 'https://schoolos.example.test');
   assert.match(env.DOTENV_CONFIG_PATH, /no-production-env\.test$/);
 });
@@ -38,4 +39,11 @@ test('release config checks reject placeholders and unsafe origins without retur
   const issues = releaseConfigIssues({ EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'test-brevo-key', SMTP_USER: 'sender@example.test' });
   assert.ok(!issues.some(issue => /EMAIL_PROVIDER|EMAIL_FROM|BREVO_API_KEY/.test(issue)));
   assert.ok(releaseConfigIssues({ EMAIL_PROVIDER: 'brevo', SMTP_USER: 'sender@example.test' }).includes('BREVO_API_KEY must be configured'));
+});
+
+test('Stripe release configuration requires the webhook signing secret and safe account mapping',()=>{
+ const {releaseConfigIssues}=require('../scripts/release-config.cjs');
+ const issues=releaseConfigIssues({ONLINE_PAYMENT_PROVIDER:'stripe',STRIPE_SECRET_KEY:'sk_test_fixture',STRIPE_SCHOOL_ACCOUNTS:'not-json'});
+ assert.ok(issues.some(i=>i.includes('STRIPE_WEBHOOK_SECRET')));assert.ok(issues.some(i=>i.includes('STRIPE_SCHOOL_ACCOUNTS')));
+ assert.equal(JSON.stringify(issues).includes('sk_test_fixture'),false);
 });

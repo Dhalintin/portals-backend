@@ -27,6 +27,7 @@ const schoolSelect = {
   onBoarded: true,
   createdAt: true,
   updatedAt: true,
+  site:true,
 } as const;
 
 export class SchoolsService {

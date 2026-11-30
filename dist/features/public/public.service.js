@@ -31,6 +31,7 @@ class PublicService {
                 email: true,
                 site: {
                     select: {
+                        heroImageUrl: true, admissionsText: true, appearance: true, gallery: true, showAdmissions: true, showWhy: true, showGallery: true,
                         heroTitle: true,
                         heroSubtitle: true,
                         aboutText: true,

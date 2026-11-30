@@ -5,7 +5,7 @@ const jwt_1 = require("../auth/jwt");
 const errors_1 = require("../lib/errors");
 const rbac_1 = require("../auth/rbac");
 const prisma_1 = require("../lib/prisma");
-async function resolveContext(token) {
+async function resolveContext(token, expectedSchoolSlug) {
     const claims = (0, jwt_1.verifyAccessToken)(token);
     const user = await prisma_1.prisma.user.findUnique({
         where: { id: claims.sub },
@@ -30,6 +30,8 @@ async function resolveContext(token) {
     if (!session)
         throw new errors_1.AppError(401, "SESSION_EXPIRED", "Session is no longer valid; sign in again");
     if (!claims.schoolId) {
+        if (expectedSchoolSlug)
+            throw new errors_1.AppError(403, "WRONG_SCHOOL", "Use the platform address for this account");
         if (user.globalRole !== "SUPER_ADMIN" &&
             user.globalRole !== "PLATFORM_ADMIN") {
             throw new errors_1.AppError(401, "UNAUTHORIZED", "Platform access is no longer available");
@@ -50,10 +52,12 @@ async function resolveContext(token) {
             isActive: true,
             organization: { isActive: true },
         },
-        select: { role: true, roles: true },
+        select: { role: true, roles: true, organization: { select: { slug: true } } },
     });
     if (!membership)
         throw new errors_1.AppError(401, "UNAUTHORIZED", "School access is no longer available");
+    if (expectedSchoolSlug && membership.organization.slug !== expectedSchoolSlug)
+        throw new errors_1.AppError(403, "WRONG_SCHOOL", "This account session belongs to a different school. Sign in on this school’s website.");
     if (membership.role === 'STUDENT' && !await prisma_1.prisma.student.findFirst({ where: { userId: user.id, organizationId: claims.schoolId, isActive: true, portalEnabled: true }, select: { id: true } }))
         throw new errors_1.AppError(401, 'UNAUTHORIZED', 'Student access is no longer active');
     return {
@@ -72,7 +76,7 @@ const authenticate = async (req, _res, next) => {
         return next(new errors_1.AppError(401, "UNAUTHORIZED", "Authentication required"));
     }
     try {
-        req.auth = await resolveContext(header.slice(7));
+        req.auth = await resolveContext(header.slice(7), req.get("X-Portal-School"));
         next();
     }
     catch (err) {
@@ -86,7 +90,7 @@ const authenticateOptional = async (req, _res, next) => {
     if (!header?.startsWith("Bearer "))
         return next();
     try {
-        req.auth = await resolveContext(header.slice(7));
+        req.auth = await resolveContext(header.slice(7), req.get("X-Portal-School"));
     }
     catch (error) {
         return next(error);

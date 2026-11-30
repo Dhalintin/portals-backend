@@ -11,6 +11,6 @@ const site_controller_1 = require("./site.controller");
 const c = new site_controller_1.SiteController();
 const siteRoutes = (0, express_1.Router)();
 siteRoutes.use(authenticate_1.authenticate, requireSchool_1.requireSchool);
-siteRoutes.get("/", c.get);
+siteRoutes.get("/", (0, requirePermission_1.requirePermission)("settings:write"), c.get);
 siteRoutes.patch("/", (0, requirePermission_1.requirePermission)(permissions_1.PERMISSIONS["settings:write"]), (0, validate_1.validate)(site_validation_1.updateSiteSchema), c.update);
 exports.default = siteRoutes;

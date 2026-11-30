@@ -26,7 +26,7 @@ class DashboardService {
             financeAllowed ? (currentTerm ? fees_service_1.feesService.bursarSummary(organizationId, { termId: currentTerm.id }) : { billedNgn: 0, collectedNgn: 0, outstandingNgn: 0, invoicesWithBalance: 0 }) : undefined,
             can("attendance:read") ? attendance_service_1.attendanceService.absentToday(organizationId, todayStr) : undefined,
             can("results:read") ? this.incompleteResultSheets(organizationId) : undefined,
-            can("payments:read") ? prisma_1.prisma.payment.count({ where: { organizationId, status: "PENDING", source: "PAYSTACK" } }) : undefined,
+            can("payments:read") ? prisma_1.prisma.payment.count({ where: { organizationId, status: "PENDING", source: { in: ["PAYSTACK", "STRIPE"] } } }) : undefined,
         ]);
         return {
             ...(students !== undefined ? { students } : {}), ...(teachers !== undefined ? { teachers } : {}),

@@ -10,10 +10,10 @@ import { authLink, enqueueAuthEmail } from "../../lib/authEmail";
 import type { GoogleProfile } from "../../lib/goggle";
 
 export class InvitationsService {
-  async inspect(token: string) {
+  async inspect(token: string, expectedSchoolSlug?:string) {
     const invitation = await prisma.schoolInvitation.findFirst({
       where: { tokenHash: sha256(token), acceptedAt: null, revokedAt: null,
-        expiresAt: { gt: new Date() }, organization: { isActive: true } },
+        expiresAt: { gt: new Date() }, organization: { isActive: true, ...(expectedSchoolSlug?{slug:expectedSchoolSlug}:{}) } },
       select: { email: true, organization: { select: { name: true } } },
     });
     if (!invitation) throw new AppError(400, "INVALID_INVITATION", "Invitation is invalid or expired. Ask your school for a new invitation.");
@@ -36,8 +36,7 @@ export class InvitationsService {
   ) {
     const email = input.email.trim().toLowerCase(),
       token = randomToken(32);
-    const link = authLink("/accept-invitation", token),
-      expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
     return schoolTransaction(organizationId, async (tx) => {
       const actor = await tx.membership.findFirst({
         where: {
@@ -58,6 +57,7 @@ export class InvitationsService {
         where: { id: organizationId, isActive: true },
       });
       if (!school) throw new AppError(404, "NOT_FOUND", "School not found");
+      const link=authLink("/accept-invitation",token,school.slug);
       const user = await tx.user.findUnique({ where: { email } });
       const existingMembership = user
         ? await tx.membership.findUnique({

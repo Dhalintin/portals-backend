@@ -8,7 +8,8 @@ const envSchema = zod_1.z.object({
         .enum(["development", "test", "production"])
         .default("development"),
     PORT: zod_1.z.coerce.number().int().positive().default(4000),
-    APP_NAME: zod_1.z.string().default("SchoolOS"),
+    APP_NAME: zod_1.z.string().default("PortaHive"),
+    PORTAL_ROOT_DOMAIN: zod_1.z.string().default("portalhive.com"),
     DATABASE_URL: zod_1.z.string().min(1),
     DB_POOL_MAX: zod_1.z.coerce.number().int().min(1).max(20).default(5),
     JWT_ACCESS_SECRET: zod_1.z.string().min(32),

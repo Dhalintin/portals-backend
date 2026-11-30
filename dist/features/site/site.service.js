@@ -1,12 +1,14 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.siteService = exports.SiteService = void 0;
+const client_1 = require("@prisma/client");
 const prisma_1 = require("../../lib/prisma");
 const errors_1 = require("../../lib/errors");
 const audit_service_1 = require("../audit/audit.service");
 const siteSelect = {
     id: true,
     organizationId: true,
+    heroImageUrl: true, admissionsText: true, appearance: true, gallery: true, showAdmissions: true, showWhy: true, showGallery: true,
     heroTitle: true,
     heroSubtitle: true,
     aboutText: true,
@@ -69,6 +71,10 @@ class SiteService {
     }
     toData(input) {
         return {
+            heroImageUrl: input.heroImageUrl, admissionsText: input.admissionsText,
+            showAdmissions: input.showAdmissions, showWhy: input.showWhy, showGallery: input.showGallery,
+            appearance: input.appearance === null ? client_1.Prisma.DbNull : input.appearance,
+            gallery: input.gallery === null ? client_1.Prisma.DbNull : input.gallery,
             heroTitle: input.heroTitle === undefined ? undefined : input.heroTitle,
             heroSubtitle: input.heroSubtitle === undefined ? undefined : input.heroSubtitle,
             aboutText: input.aboutText === undefined ? undefined : input.aboutText,
@@ -85,7 +91,7 @@ class SiteService {
             whyTitle: input.whyTitle === undefined ? undefined : input.whyTitle,
             whyFeatures: input.whyFeatures === undefined
                 ? undefined
-                : input.whyFeatures ?? undefined,
+                : input.whyFeatures ?? client_1.Prisma.DbNull,
         };
     }
 }

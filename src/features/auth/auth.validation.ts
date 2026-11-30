@@ -1,3 +1,4 @@
+import {validSchoolSlug} from "../../lib/portalDomain";
 import { z } from "zod";
 
 import { OrgRole } from "@prisma/client";
@@ -87,7 +88,7 @@ export const registerSchoolAdminSchema = z.object({
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
 
       "Slug must be lowercase letters, numbers, hyphens"
-    ).optional(),
+    ).refine(validSchoolSlug,"This school URL is reserved or invalid").optional(),
 });
 
 export const refreshSchema = z.object({

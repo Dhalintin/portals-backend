@@ -1,3 +1,5 @@
+import {stripeWebhook} from '../lib/stripeWebhook';
+import {allowedPortalOrigin} from "../lib/portalDomain";
 import { Application, json, raw, urlencoded } from "express";
 import { configDotenv } from "dotenv";
 import morgan from "morgan";
@@ -19,10 +21,10 @@ export default (app: Application) => {
 
   app.use(
     cors({
-      origin: env.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean),
+      origin: (origin, callback) => callback(null, !origin || allowedPortalOrigin(origin)),
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id", "X-Portal-School"],
       exposedHeaders: ["X-Request-Id"],
       preflightContinue: false,
       optionsSuccessStatus: 204,
@@ -41,6 +43,7 @@ export default (app: Application) => {
     },
     feesController.webhook
   );
+  app.post("/api/v1/payments/stripe/webhook",webhookLimiter,raw({type:"application/json",limit:"1mb"}),stripeWebhook);
   app.use(json({ limit: "2mb" }));
   app.use(urlencoded({ extended: true, limit: "2mb" }));
   // app.use(json());

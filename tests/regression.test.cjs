@@ -9,6 +9,7 @@ process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/schoolos_test'
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-'.repeat(3);
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-'.repeat(3);
 process.env.PAYSTACK_SECRET_KEY = 'test-paystack-secret';
+process.env.STRIPE_SECRET_KEY='';process.env.STRIPE_WEBHOOK_SECRET='';process.env.ONLINE_PAYMENT_PROVIDER='paystack';
 // Prisma model delegates are proxies; use an explicit fake module instead of
 // patching their descriptors. Unexpected database access fails immediately.
 const unexpectedQuery = async () => { throw new Error('Unexpected database query in regression test'); };
@@ -92,6 +93,7 @@ async function withServer(app, work) {
   finally { await new Promise(resolve => server.close(resolve)); }
 }
 function middleware(handler, req, res = { locals: {} }) {
+  req.get ??= name => req.headers?.[name.toLowerCase()];
   return new Promise((resolve, reject) => {
     Promise.resolve(handler(req, res, error => error ? reject(error) : resolve())).catch(reject);
   });
@@ -571,4 +573,13 @@ test('absence report counts excused absences, excludes late arrivals and retains
  let query;mock.method(prisma.attendanceRecord,'findMany',async input=>{query=input;return [];});
  await attendanceService.absentToday('school-a','2026-11-01');
  assert.equal(query.where.organizationId,'school-a');assert.deepEqual(query.where.status.in,['ABSENT','EXCUSED']);assert.equal(query.where.date.toISOString(),'2026-11-01T00:00:00.000Z');
+});
+
+
+test('PortaHive domain origins accept only canonical platform and school HTTPS origins',()=>{
+ const {allowedPortalOrigin,validSchoolSlug}=require('../.test-build/lib/portalDomain');
+ for(const value of ['https://portalhive.com','https://www.portalhive.com','https://alpha-school.portalhive.com'])assert.equal(allowedPortalOrigin(value),true,value);
+ for(const value of ['https://alpha.portalhive.com.attacker.test','https://a.b.portalhive.com','http://alpha.portalhive.com','https://user@alpha.portalhive.com','https://alpha.portalhive.com/path','https://alpha.portalhive.com:444','https://api.portalhive.com'])assert.equal(allowedPortalOrigin(value),false,value);
+ for(const value of ['admin','api','www','support','a','Bad-School','school.name'])assert.equal(validSchoolSlug(value),false,value);
+ assert.equal(validSchoolSlug('st-grace'),true);
 });

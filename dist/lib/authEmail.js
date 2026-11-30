@@ -11,6 +11,7 @@ exports.enqueueAuthEmail = enqueueAuthEmail;
 exports.assertAuthEmailDeliveryConfigured = assertAuthEmailDeliveryConfigured;
 exports.assertEmailDeliveryConfigured = assertEmailDeliveryConfigured;
 exports.processAuthEmail = processAuthEmail;
+const portalDomain_1 = require("./portalDomain");
 const crypto_1 = require("crypto");
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const mailing_1 = require("../utils/mailing");
@@ -38,12 +39,19 @@ function decryptAuthEmail(value) {
     cipher.setAuthTag(tag);
     return Buffer.concat([cipher.update(body), cipher.final()]).toString("utf8");
 }
-function authLink(path, token) {
+function authLink(path, token, schoolSlug) {
     if (!env_1.env.WEB_URL)
         throw new errors_1.AppError(503, "EMAIL_NOT_CONFIGURED", "Configure WEB_URL for account links");
     const base = new URL(env_1.env.WEB_URL);
     if (env_1.env.isProd && base.protocol !== "https:")
         throw new errors_1.AppError(503, "EMAIL_NOT_CONFIGURED", "Use HTTPS for account links");
+    if (schoolSlug && (0, portalDomain_1.validSchoolSlug)(schoolSlug)) {
+        const root = (0, portalDomain_1.portalRootDomain)();
+        if (base.hostname === root || base.hostname === 'www.' + root)
+            base.hostname = schoolSlug + '.' + root;
+        else if (base.hostname === 'localhost')
+            base.hostname = schoolSlug + '.localhost';
+    }
     const link = new URL(path, base);
     link.hash = new URLSearchParams({ token }).toString();
     return link.toString();

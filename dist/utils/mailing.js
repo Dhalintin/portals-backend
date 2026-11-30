@@ -13,7 +13,7 @@ async function sendEmail({ subject, receiptent, content, text }) {
             subject,
             ...(content ? { htmlContent: content } : {}),
             ...(text ? { textContent: text } : {}),
-            sender: { name: "Schoolos", email: sender },
+            sender: { name: "PortaHive", email: sender },
             to: [receiptent],
         });
     }

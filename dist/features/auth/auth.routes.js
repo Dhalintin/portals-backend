@@ -21,6 +21,17 @@ const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
 const profile_service_1 = require("./profile.service");
 const c = new auth_controller_1.AuthController();
 const router = (0, express_1.Router)();
+const schoolInvitation = async (req, _res, next) => {
+    try {
+        const slug = req.get('X-Portal-School');
+        if (slug)
+            await invitations_service_1.invitationsService.inspect(req.body.token, slug);
+        next();
+    }
+    catch (error) {
+        next(error);
+    }
+};
 router.get("/google/config", (_req, res) => (0, http_1.sendSuccess)(res, { clientId: process.env.GOOGLE_CLIENT_ID || null }));
 router.post("/google", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_2.googleLoginSchema), async (req, res, next) => {
     try {
@@ -30,7 +41,7 @@ router.post("/google", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_va
         next(error);
     }
 });
-router.post("/invitations/complete", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_2.completeInvitationSchema), async (req, res, next) => {
+router.post("/invitations/complete", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_2.completeInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
         const result = await invitations_service_1.invitationsService.accept(req.body.token, req.body.password, undefined, req.body.currentPassword, req.body.firstName && req.body.lastName ? { firstName: req.body.firstName, lastName: req.body.lastName } : undefined);
         (0, http_1.sendSuccess)(res, await auth_sessions_1.authSessions.create(result.userId, result.schoolId, result.authVersion));
@@ -39,7 +50,7 @@ router.post("/invitations/complete", rateLimit_1.authLimiter, (0, validate_1.val
         next(error);
     }
 });
-router.post("/invitations/accept-google", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_2.googleInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-google", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_2.googleInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
         const google = await (0, googleAuth_1.verifiedGoogleProfile)(req.body.idToken, req.body.nonce);
         const result = await invitations_service_1.invitationsService.accept(req.body.token, undefined, undefined, undefined, { firstName: google.firstName, lastName: google.lastName, google });
@@ -49,15 +60,15 @@ router.post("/invitations/accept-google", rateLimit_1.authLimiter, (0, validate_
         next(error);
     }
 });
-router.post("/invitations/inspect", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptExistingInvitationSchema), async (req, res, next) => {
+router.post("/invitations/inspect", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptExistingInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
-        (0, http_1.sendSuccess)(res, await invitations_service_1.invitationsService.inspect(req.body.token));
+        (0, http_1.sendSuccess)(res, await invitations_service_1.invitationsService.inspect(req.body.token, req.get("X-Portal-School")));
     }
     catch (error) {
         next(error);
     }
 });
-router.post("/invitations/accept-existing-password", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptExistingPasswordInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-existing-password", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptExistingPasswordInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
         (0, http_1.sendSuccess)(res, await invitations_service_1.invitationsService.accept(req.body.token, undefined, undefined, req.body.currentPassword));
     }
@@ -65,7 +76,7 @@ router.post("/invitations/accept-existing-password", rateLimit_1.authLimiter, (0
         next(error);
     }
 });
-router.post("/invitations/accept", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept", rateLimit_1.authLimiter, (0, validate_1.validate)(auth_validation_1.acceptInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
         (0, http_1.sendSuccess)(res, await invitations_service_1.invitationsService.accept(req.body.token, req.body.password));
     }
@@ -73,7 +84,7 @@ router.post("/invitations/accept", rateLimit_1.authLimiter, (0, validate_1.valid
         next(error);
     }
 });
-router.post("/invitations/accept-existing", rateLimit_1.authLimiter, authenticate_1.authenticate, (0, validate_1.validate)(auth_validation_1.acceptExistingInvitationSchema), async (req, res, next) => {
+router.post("/invitations/accept-existing", rateLimit_1.authLimiter, authenticate_1.authenticate, (0, validate_1.validate)(auth_validation_1.acceptExistingInvitationSchema), schoolInvitation, async (req, res, next) => {
     try {
         (0, http_1.sendSuccess)(res, await invitations_service_1.invitationsService.accept(req.body.token, undefined, req.auth.userId));
     }

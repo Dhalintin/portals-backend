@@ -88,6 +88,7 @@ enum PaymentSource {
   PAYSTACK
   MANUAL
   OTHER
+  STRIPE
 }
 
 enum SubscriptionPlan {
@@ -285,6 +286,14 @@ model Organization {
 model OrganizationSite {
   id             String @id @default(uuid())
   organizationId String @unique
+
+  heroImageUrl String?
+  admissionsText String?
+  appearance Json?
+  gallery Json?
+  showAdmissions Boolean @default(true)
+  showWhy Boolean @default(true)
+  showGallery Boolean @default(true)
 
   heroTitle    String?
   heroSubtitle String?
@@ -1191,6 +1200,7 @@ model BillingPayment {
  reviewedAt DateTime?
  paidAt DateTime?
  checkoutUrl String?
+ providerSessionId String? @unique
  annual Boolean @default(false)
  createdAt DateTime @default(now())
  organization Organization @relation(fields:[organizationId],references:[id],onDelete:Cascade)

@@ -24,6 +24,7 @@ function testEnvironment(databaseUrl) {
     JWT_REFRESH_SECRET: 'integration-refresh-secret-'.repeat(3),
     JWT_ACCESS_EXPIRES: '15m', JWT_REFRESH_EXPIRES: '7d', BCRYPT_ROUNDS: '10',
     PAYSTACK_SECRET_KEY: 'integration-paystack-secret',
+    STRIPE_SECRET_KEY:'',STRIPE_WEBHOOK_SECRET:'',STRIPE_SCHOOL_ACCOUNTS:'{}',ONLINE_PAYMENT_PROVIDER:'paystack',
     EMAIL_PROVIDER: 'disabled', WEB_URL: 'https://schoolos.example.test',
     CORS_ORIGINS: 'https://schoolos.example.test',
     AUTH_EMAIL_KEY: Buffer.alloc(32, 7).toString('base64'),
