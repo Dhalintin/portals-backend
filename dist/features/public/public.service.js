@@ -52,6 +52,9 @@ class PublicService {
             },
         });
         if (!school) {
+            const existing = await prisma_1.prisma.organization.findUnique({ where: { slug }, select: { id: true } });
+            if (existing)
+                throw new errors_1.AppError(403, 'SCHOOL_UNAVAILABLE', 'This school website is currently unavailable. Contact the school office.');
             throw new errors_1.AppError(404, "SCHOOL_NOT_FOUND", "School not found");
         }
         return school;
@@ -117,6 +120,9 @@ class PublicService {
             },
         });
         if (!school) {
+            const existing = await prisma_1.prisma.organization.findUnique({ where: { slug }, select: { id: true } });
+            if (existing)
+                throw new errors_1.AppError(403, 'SCHOOL_UNAVAILABLE', 'This school website is currently unavailable. Contact the school office.');
             throw new errors_1.AppError(404, "SCHOOL_NOT_FOUND", "School not found");
         }
         return {

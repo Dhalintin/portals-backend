@@ -7,6 +7,7 @@ const prisma_1 = require("./lib/prisma");
 const readiness_1 = require("./lib/readiness");
 const startServer_1 = require("./lib/startServer");
 const backgroundEmail_1 = require("./lib/backgroundEmail");
+const mongoSchoolImages_1 = require("./lib/mongoSchoolImages");
 exports.PORT = env_1.env.PORT;
 let stopEmail = () => { };
 (async () => {
@@ -29,8 +30,7 @@ function shutdown() {
     const deadline = setTimeout(() => process.exit(1), 10_000);
     deadline.unref();
     app_1.httpServer.close(() => {
-        void prisma_1.prisma
-            .$disconnect()
+        void Promise.all([prisma_1.prisma.$disconnect(), (0, mongoSchoolImages_1.closeMongoImageStorage)()])
             .then(() => {
             clearTimeout(deadline);
             process.exit(0);

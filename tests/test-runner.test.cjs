@@ -47,3 +47,12 @@ test('Stripe release configuration requires the webhook signing secret and safe 
  assert.ok(issues.some(i=>i.includes('STRIPE_WEBHOOK_SECRET')));assert.ok(issues.some(i=>i.includes('STRIPE_SCHOOL_ACCOUNTS')));
  assert.equal(JSON.stringify(issues).includes('sk_test_fixture'),false);
 });
+
+test('image storage release checks validate the chosen provider without exposing credentials',()=>{
+ const {releaseConfigIssues}=require('../scripts/release-config.cjs');
+ const invalid=releaseConfigIssues({IMAGE_STORAGE_PROVIDER:'mongodb',IMAGE_MONGODB_URI:'private-value',IMAGE_PUBLIC_BASE_URL:'http://localhost:4000'});
+ assert.ok(invalid.some(i=>i.includes('IMAGE_MONGODB_URI')));assert.ok(invalid.some(i=>i.includes('IMAGE_PUBLIC_BASE_URL')));assert.equal(JSON.stringify(invalid).includes('private-value'),false);
+ const valid=releaseConfigIssues({IMAGE_STORAGE_PROVIDER:'mongodb',IMAGE_MONGODB_URI:'mongodb+srv://fixture:password@cluster.example.test/',IMAGE_PUBLIC_BASE_URL:'https://backend.example.test'});
+ assert.ok(!valid.some(i=>/IMAGE_|SUPABASE/.test(i)));
+ assert.ok(releaseConfigIssues({IMAGE_STORAGE_PROVIDER:'unknown'}).some(i=>i.includes('IMAGE_STORAGE_PROVIDER')));
+});

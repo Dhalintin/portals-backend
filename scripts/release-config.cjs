@@ -34,6 +34,16 @@ function releaseConfigIssues(env) {
     if(!configured(env.STRIPE_WEBHOOK_SECRET)||!env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_'))issues.push('STRIPE_WEBHOOK_SECRET must be the endpoint signing secret');
     try{const accounts=JSON.parse(env.STRIPE_SCHOOL_ACCOUNTS||'{}');if(!accounts||Array.isArray(accounts)||typeof accounts!=='object'||Object.values(accounts).some(id=>typeof id!=='string'||!/^acct_[a-zA-Z0-9]+$/.test(id)))throw Error();}catch{issues.push('STRIPE_SCHOOL_ACCOUNTS must be a JSON object of school IDs and Stripe acct_ IDs');}
   }
+  if(env.IMAGE_STORAGE_PROVIDER&&!['supabase','mongodb'].includes(env.IMAGE_STORAGE_PROVIDER))issues.push('IMAGE_STORAGE_PROVIDER must be supabase or mongodb');
+  if(env.IMAGE_STORAGE_PROVIDER==='mongodb'){
+    if(!configured(env.IMAGE_MONGODB_URI)||!/^mongodb(?:\+srv)?:\/\//.test(env.IMAGE_MONGODB_URI))issues.push('Configure IMAGE_MONGODB_URI for MongoDB image storage');
+    if(!httpsOrigin(env.IMAGE_PUBLIC_BASE_URL))issues.push('IMAGE_PUBLIC_BASE_URL must be the exact HTTPS backend origin');
+  }
+  if(env.SUPABASE_URL||env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY){
+    if(!httpsOrigin(env.SUPABASE_URL?.replace(/\/$/,'')))issues.push('SUPABASE_URL must be an HTTPS project origin for image storage');
+    if(!configured(env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY))issues.push('Configure a backend Supabase secret key for image uploads');
+    if(env.SUPABASE_SCHOOL_IMAGES_BUCKET&&!/^[-a-z0-9]{3,60}$/.test(env.SUPABASE_SCHOOL_IMAGES_BUCKET))issues.push('SUPABASE_SCHOOL_IMAGES_BUCKET must be a valid bucket name');
+  }
   return issues;
 }
 

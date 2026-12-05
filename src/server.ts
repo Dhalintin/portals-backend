@@ -5,6 +5,7 @@ import { readiness } from "./lib/readiness";
 import { startServer } from "./lib/startServer";
 
 import { startBackgroundEmail } from "./lib/backgroundEmail";
+import {closeMongoImageStorage} from './lib/mongoSchoolImages';
 
 export const PORT = env.PORT;
 let stopEmail = () => {};
@@ -30,8 +31,7 @@ function shutdown() {
   const deadline = setTimeout(() => process.exit(1), 10_000);
   deadline.unref();
   httpServer.close(() => {
-    void prisma
-      .$disconnect()
+    void Promise.all([prisma.$disconnect(),closeMongoImageStorage()])
       .then(() => {
         clearTimeout(deadline);
         process.exit(0);

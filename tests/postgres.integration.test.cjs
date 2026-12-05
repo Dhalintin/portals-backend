@@ -2616,3 +2616,43 @@ check('Stripe disputes reverse fees and partial refunds create a durable reconci
   charge.disputed=true;assert.equal((await stripeWebhookRequest(f,'charge.dispute.created',{id:'dp_fixture',charge:charge.id})).status,200);assert.equal((await prisma.payment.findUniqueOrThrow({where:{id:saved.id}})).status,'REVERSED');
  }finally{f.restore();}
 });
+
+check('public school lookup distinguishes a missing school from an unavailable school',async()=>{
+ const missing=await request('GET','/public/schools/not-here-'+crypto.randomUUID());assert.equal(missing.status,404);assert.equal(missing.body.error.code,'SCHOOL_NOT_FOUND');
+ const slug='unavailable-'+crypto.randomUUID();await prisma.organization.create({data:{name:'Unavailable school',slug,createdById:a.ownerId,isActive:false}});
+ const unavailable=await request('GET','/public/schools/'+slug);assert.equal(unavailable.status,403);assert.equal(unavailable.body.error.code,'SCHOOL_UNAVAILABLE');assert.equal(unavailable.body.data,undefined);
+});
+const sharpImages=require('sharp'),{schoolImageStorage}=require('../.test-build/lib/schoolImages');
+async function schoolImageFixture(){
+ const keys=['SUPABASE_URL','SUPABASE_SECRET_KEY','SUPABASE_SERVICE_ROLE_KEY','SUPABASE_SCHOOL_IMAGES_BUCKET'],saved=Object.fromEntries(keys.map(key=>[key,process.env[key]]));Object.assign(process.env,{SUPABASE_URL:'https://storage.example.test',SUPABASE_SECRET_KEY:'sb_secret_fixture',SUPABASE_SCHOOL_IMAGES_BUCKET:'school-images'});
+ const id=crypto.randomUUID(),objects=new Map(),calls=[];let bucket=false;
+ await prisma.organization.create({data:{id,name:'Image school',slug:'images-'+id,createdById:a.ownerId,isActive:true}});await prisma.membership.create({data:{organizationId:id,userId:a.ownerId,role:'PROPRIETOR'}});await prisma.membership.create({data:{organizationId:id,userId:a.teacherId,role:'TEACHER'}});
+ mock.method(schoolImageStorage,'request',async(url,options)=>{calls.push({url,options});const path=new URL(url).pathname;if(path==='/storage/v1/bucket/school-images')return Response.json({public:true},{status:bucket?200:404});if(path==='/storage/v1/bucket'){bucket=true;return Response.json({});}if(options.method==='DELETE'){for(const key of JSON.parse(options.body).prefixes)objects.delete(key);return Response.json({});}if(options.method==='POST'){objects.set(path.slice('/storage/v1/object/school-images/'.length),options.body);return Response.json({});}throw Error('Unexpected storage operation');});
+ const bytes=await sharpImages({create:{width:90,height:60,channels:4,background:'#1F7A5C'}}).png().toBuffer();
+ return {id,objects,calls,image:'data:image/png;base64,'+bytes.toString('base64'),token:(await tokens(a.ownerId,id)).accessToken,restore(){for(const key of keys)if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];}};
+}
+check('school image upload automatically persists logos, hero photos and gallery images inside the authenticated school',async()=>{
+ const f=await schoolImageFixture();try{
+  const logo=await request('POST','/site/images',f.token,{purpose:'logo',image:f.image});assert.equal(logo.status,201,JSON.stringify(logo.body));assert.equal((await prisma.organization.findUniqueOrThrow({where:{id:f.id}})).logoUrl,logo.body.data.url);assert.ok(logo.body.data.url.includes('/'+f.id+'/logo/'));
+  const hero=await request('POST','/site/images',f.token,{purpose:'hero',image:f.image});assert.equal(hero.status,201);const photo=await request('POST','/site/images',f.token,{purpose:'gallery',image:f.image,caption:'Our school'});assert.equal(photo.status,201);assert.equal(photo.body.data.gallery[0].caption,'Our school');
+  const brand=await request('GET','/public/schools/images-'+f.id);assert.equal(brand.status,200);assert.equal(brand.body.data.logoUrl,logo.body.data.url);assert.equal(brand.body.data.site.heroImageUrl,hero.body.data.url);assert.equal(brand.body.data.site.gallery[0].url,photo.body.data.url);
+  for(const body of [{purpose:'logo',image:f.image,organizationId:b.id},{purpose:'logo',image:'data:image/png;base64,not-an-image'}])assert.equal((await request('POST','/site/images',f.token,body)).status,400);
+  assert.equal((await request('POST','/site/images',(await tokens(a.teacherId,f.id)).accessToken,{purpose:'logo',image:f.image})).status,403);
+  assert.equal((await request('DELETE','/site/images',(await tokens(b.ownerId,b.id)).accessToken,{purpose:'logo',url:logo.body.data.url})).status,409);
+  assert.equal((await prisma.organization.findUniqueOrThrow({where:{id:f.id}})).logoUrl,logo.body.data.url);
+ }finally{f.restore();}
+});
+check('school image replacement/removal saves immediately and cleans only unreferenced owned files',async()=>{
+ const f=await schoolImageFixture();try{
+  const first=await request('POST','/site/images',f.token,{purpose:'hero',image:f.image});assert.equal(first.status,201);const second=await request('POST','/site/images',f.token,{purpose:'hero',replaceUrl:first.body.data.url,image:f.image});assert.equal(second.status,201);assert.notEqual(first.body.data.url,second.body.data.url);assert.equal(f.objects.size,1);
+  const before=f.objects.size;const stale=await request('POST','/site/images',f.token,{purpose:'hero',replaceUrl:first.body.data.url,image:f.image});assert.equal(stale.status,409);assert.equal(f.objects.size,before);
+  const removed=await request('DELETE','/site/images',f.token,{purpose:'hero',url:second.body.data.url});assert.equal(removed.status,200);assert.equal((await prisma.organizationSite.findUniqueOrThrow({where:{organizationId:f.id}})).heroImageUrl,null);assert.equal(f.objects.size,0);
+ }finally{f.restore();}
+});
+check('school image gallery limits are enforced under concurrent uploads and failed saves leave no orphan upload',async()=>{
+ const f=await schoolImageFixture();try{
+  await prisma.organizationSite.create({data:{organizationId:f.id,aboutText:'Keep this information',gallery:Array.from({length:11},(_,i)=>({url:'https://external.example.test/'+i+'.jpg',caption:'Existing'}))}});
+  const results=await Promise.all([request('POST','/site/images',f.token,{purpose:'gallery',image:f.image}),request('POST','/site/images',f.token,{purpose:'gallery',image:f.image})]);assert.deepEqual(results.map(r=>r.status).sort(),[201,400]);
+  const site=await prisma.organizationSite.findUniqueOrThrow({where:{organizationId:f.id}});assert.equal(site.gallery.length,12);assert.equal(site.aboutText,'Keep this information');assert.equal(f.objects.size,1);assert.ok(f.calls.every(call=>new URL(call.url).hostname==='storage.example.test'));
+ }finally{f.restore();}
+});

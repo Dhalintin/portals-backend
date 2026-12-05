@@ -52,6 +52,8 @@ export class PublicService {
     });
 
     if (!school) {
+      const existing=await prisma.organization.findUnique({where:{slug},select:{id:true}});
+      if(existing)throw new AppError(403,'SCHOOL_UNAVAILABLE','This school website is currently unavailable. Contact the school office.');
       throw new AppError(404, "SCHOOL_NOT_FOUND", "School not found");
     }
 
@@ -130,6 +132,8 @@ export class PublicService {
     });
 
     if (!school) {
+      const existing=await prisma.organization.findUnique({where:{slug},select:{id:true}});
+      if(existing)throw new AppError(403,'SCHOOL_UNAVAILABLE','This school website is currently unavailable. Contact the school office.');
       throw new AppError(404, "SCHOOL_NOT_FOUND", "School not found");
     }
 

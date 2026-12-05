@@ -24,6 +24,8 @@ function testEnvironment(databaseUrl) {
     JWT_REFRESH_SECRET: 'integration-refresh-secret-'.repeat(3),
     JWT_ACCESS_EXPIRES: '15m', JWT_REFRESH_EXPIRES: '7d', BCRYPT_ROUNDS: '10',
     PAYSTACK_SECRET_KEY: 'integration-paystack-secret',
+    SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',SUPABASE_SERVICE_ROLE_KEY:'',
+    IMAGE_STORAGE_PROVIDER:'supabase',IMAGE_MONGODB_URI:'',IMAGE_PUBLIC_BASE_URL:'',
     STRIPE_SECRET_KEY:'',STRIPE_WEBHOOK_SECRET:'',STRIPE_SCHOOL_ACCOUNTS:'{}',ONLINE_PAYMENT_PROVIDER:'paystack',
     EMAIL_PROVIDER: 'disabled', WEB_URL: 'https://schoolos.example.test',
     CORS_ORIGINS: 'https://schoolos.example.test',
